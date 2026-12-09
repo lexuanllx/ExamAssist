@@ -76,13 +76,7 @@ class _ProfileViewState extends State<ProfileView> {
         });
       }
     } catch (e) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to select photo.'),
-        ),
-      );
+      debugPrint('Image selection error: $e');
     }
   }
 
@@ -219,27 +213,26 @@ class _ProfileViewState extends State<ProfileView> {
                   children: [
                     CircleAvatar(
                       radius: 55,
-                      backgroundImage: avatarImage,
-                      child: avatarImage == null
+                      backgroundColor: Colors.grey.shade300,
+                      backgroundImage: selectedImage != null
+                          ? FileImage(selectedImage!)
+                          : null,
+                      child: selectedImage == null
                           ? const Icon(
                               Icons.person,
                               size: 55,
+                              color: Colors.white,
                             )
                           : null,
                     ),
 
-                    if (isEditing) ...[
-                      const SizedBox(height: 10),
-
+                    if (isEditing)
                       TextButton.icon(
-                        onPressed: vm.isLoading
-                            ? null
-                            : pickImage,
+                        onPressed: pickImage,
                         icon: const Icon(Icons.camera_alt),
                         label: const Text('Change Profile Photo'),
                       ),
                     ],
-                  ],
                 ),
               ),
 
@@ -256,15 +249,10 @@ class _ProfileViewState extends State<ProfileView> {
                   decoration: const InputDecoration(
                     labelText: 'Full Name',
                     border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.person),
                   ),
                 )
               else
-                profileField(
-                  'Full Name',
-                  user.name,
-                  Icons.person,
-                ),
+                profileField('Full Name', user.name, Icons.person),
 
               const SizedBox(height: 16),
 
@@ -292,7 +280,6 @@ class _ProfileViewState extends State<ProfileView> {
                   decoration: const InputDecoration(
                     labelText: 'Contact Number',
                     border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.phone),
                   ),
                 )
               else
