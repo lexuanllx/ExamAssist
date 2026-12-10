@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../../models/request_model.dart';
@@ -7,10 +6,7 @@ import 'request_details_page.dart';
 class StaffAssignmentPage extends StatelessWidget {
   final RequestModel request;
 
-  const StaffAssignmentPage({
-    super.key,
-    required this.request,
-  });
+  const StaffAssignmentPage({super.key, required this.request});
 
   @override
   Widget build(BuildContext context) {
@@ -124,10 +120,7 @@ class StaffAssignmentPage extends StatelessWidget {
 
               const SizedBox(height: 8),
 
-              Text(
-                request.category,
-                style: const TextStyle(fontSize: 12),
-              ),
+              Text(request.category, style: const TextStyle(fontSize: 12)),
 
               const SizedBox(height: 20),
               const Divider(color: Color(0xFFD9DEE7)),
@@ -157,10 +150,7 @@ class StaffAssignmentPage extends StatelessWidget {
 
               Text(
                 'Invigilator · Hall ${request.hall}',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: Colors.blueGrey,
-                ),
+                style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
               ),
 
               const SizedBox(height: 16),
@@ -223,9 +213,8 @@ class StaffAssignmentPage extends StatelessWidget {
                     Navigator.pushReplacement(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => RequestDetailsPage(
-                          request: request,
-                        ),
+                        builder: (context) =>
+                            RequestDetailsPage(request: request),
                       ),
                     );
                   },
@@ -239,10 +228,7 @@ class StaffAssignmentPage extends StatelessWidget {
                   ),
                   child: const Text(
                     'View Request',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),

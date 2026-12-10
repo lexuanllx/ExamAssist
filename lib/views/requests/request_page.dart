@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,10 +7,7 @@ import '../../viewmodels/request_viewmodel.dart';
 class RequestPage extends StatefulWidget {
   final String examId;
 
-  const RequestPage({
-    super.key,
-    required this.examId,
-  });
+  const RequestPage({super.key, required this.examId});
 
   @override
   State<RequestPage> createState() => _RequestPageState();
@@ -39,13 +35,11 @@ class _RequestPageState extends State<RequestPage> {
   Widget build(BuildContext context) {
     return StreamBuilder<List<RequestModel>>(
       stream: context.read<RequestViewModel>().watchActiveRequests(
-            examId: widget.examId,
-          ),
+        examId: widget.examId,
+      ),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: CircularProgressIndicator(),
-          );
+          return const Center(child: CircularProgressIndicator());
         }
 
         if (snapshot.hasError) {
@@ -81,10 +75,7 @@ class _RequestPageState extends State<RequestPage> {
                 children: [
                   const Text(
                     'All Requests',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
 
                   const SizedBox(height: 12),
@@ -111,9 +102,7 @@ class _RequestPageState extends State<RequestPage> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        vertical: 12,
-                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                   ),
 
@@ -121,10 +110,7 @@ class _RequestPageState extends State<RequestPage> {
 
                   Text(
                     '${requests.length} requests found',
-                    style: const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 13,
-                    ),
+                    style: const TextStyle(color: Colors.grey, fontSize: 13),
                   ),
                 ],
               ),
@@ -181,26 +167,18 @@ class _RequestPageState extends State<RequestPage> {
 
     final createdAt = request.createdAt == null
         ? 'Waiting for timestamp'
-        : request.createdAt!
-            .toDate()
-            .toLocal()
-            .toString()
-            .substring(0, 16);
+        : request.createdAt!.toDate().toLocal().toString().substring(0, 16);
 
     final displayRequestId = request.requestCode.trim();
 
-    debugPrint(
-      'REQUEST PAGE DISPLAYING: ${request.requestCode}',
-    );
+    debugPrint('REQUEST PAGE DISPLAYING: ${request.requestCode}');
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: Colors.grey.shade200,
-        ),
+        side: BorderSide(color: Colors.grey.shade200),
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -225,7 +203,7 @@ class _RequestPageState extends State<RequestPage> {
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: statusColor.withOpacity(0.12),
+                    color: statusColor.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
@@ -245,19 +223,14 @@ class _RequestPageState extends State<RequestPage> {
             // Request category.
             Text(
               request.category,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
 
             const SizedBox(height: 10),
 
             Text(
               'Seat Number: ${request.seatNumber}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w500,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.w500),
             ),
 
             const SizedBox(height: 6),
@@ -266,20 +239,14 @@ class _RequestPageState extends State<RequestPage> {
               request.description.isEmpty
                   ? 'No description provided'
                   : request.description,
-              style: TextStyle(
-                color: Colors.grey.shade700,
-              ),
+              style: TextStyle(color: Colors.grey.shade700),
             ),
 
             const Divider(height: 20),
 
             Row(
               children: [
-                const Icon(
-                  Icons.person_outline,
-                  size: 18,
-                  color: Colors.grey,
-                ),
+                const Icon(Icons.person_outline, size: 18, color: Colors.grey),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -295,18 +262,11 @@ class _RequestPageState extends State<RequestPage> {
 
             Row(
               children: [
-                const Icon(
-                  Icons.access_time,
-                  size: 18,
-                  color: Colors.grey,
-                ),
+                const Icon(Icons.access_time, size: 18, color: Colors.grey),
                 const SizedBox(width: 6),
                 Text(
                   createdAt,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey,
-                  ),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ],
             ),

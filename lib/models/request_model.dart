@@ -21,6 +21,9 @@ class RequestModel {
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
 
+  // Stores the history of request status changes.
+  final List<Map<String, dynamic>> statusHistory;
+
   const RequestModel({
     required this.id,
     required this.requestCode,
@@ -37,11 +40,10 @@ class RequestModel {
     required this.isArchived,
     this.createdAt,
     this.updatedAt,
+    this.statusHistory = const [],
   });
 
-  factory RequestModel.fromDoc(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
+  factory RequestModel.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? {};
 
     return RequestModel(
@@ -63,6 +65,10 @@ class RequestModel {
 
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt: data['updatedAt'] as Timestamp?,
+
+      statusHistory: (data['statusHistory'] as List<dynamic>? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList(),
     );
   }
 }

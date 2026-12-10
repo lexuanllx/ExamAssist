@@ -1,3 +1,4 @@
+import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import '../../viewmodels/request_viewmodel.dart';
 import '../profile/profile_view.dart';
 import '../requests/request_details_page.dart';
 import '../requests/staff_assignment_page.dart';
+import '../../utils/request_status.dart';
 
 const String kExamId = 'exam001';
 
@@ -25,10 +27,7 @@ const List<String> kCategories = [
 class DashboardView extends StatefulWidget {
   final String role;
 
-  const DashboardView({
-    super.key,
-    required this.role,
-  });
+  const DashboardView({super.key, required this.role});
 
   @override
   State<DashboardView> createState() => _DashboardViewState();
@@ -44,8 +43,10 @@ class _DashboardViewState extends State<DashboardView> {
   final List<String> statusFilters = [
     'All',
     'Pending',
+    'Acknowledged',
     'In Progress',
     'Resolved',
+    'Escalated',
   ];
 
   bool get _isChief => widget.role == 'Chief Invigilator';
@@ -100,13 +101,27 @@ class _DashboardViewState extends State<DashboardView> {
   // Main Build
   // ---------------------------------------------------------------------------
 
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_isChief && !_isAssistant && !_isInvigilator) {
       return const Scaffold(
-        body: Center(
-          child: Text('Account role not assigned.'),
-        ),
+        body: Center(child: Text('Account role not assigned.')),
       );
     }
 
@@ -126,45 +141,45 @@ class _DashboardViewState extends State<DashboardView> {
 
       // Three main pages.
       body: IndexedStack(
-      index: selectedIndex,
-      children: [
-        _buildHomeTab(),
-        _buildRequestsTab(),
-        _buildChatTab(),
-        _buildProfileTab(),
-      ],
-    ),
+        index: selectedIndex,
+        children: [
+          _buildHomeTab(),
+          _buildRequestsTab(),
+          _buildChatTab(),
+          _buildProfileTab(),
+        ],
+      ),
 
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: selectedIndex,
-      onDestinationSelected: (index) {
-        setState(() {
-          selectedIndex = index;
-        });
-      },
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.home_outlined),
-          selectedIcon: Icon(Icons.home),
-          label: 'Home',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.assignment_outlined),
-          selectedIcon: Icon(Icons.assignment),
-          label: 'Requests',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.chat_bubble_outline),
-          selectedIcon: Icon(Icons.chat_bubble),
-          label: 'Chat',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.person_outline),
-          selectedIcon: Icon(Icons.person),
-          label: 'Profile',
-        ),
-      ],
-    ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (index) {
+          setState(() {
+            selectedIndex = index;
+          });
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: 'Home',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.assignment_outlined),
+            selectedIcon: Icon(Icons.assignment),
+            label: 'Requests',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            selectedIcon: Icon(Icons.chat_bubble),
+            label: 'Chat',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Profile',
+          ),
+        ],
+      ),
     );
   }
 
@@ -182,6 +197,7 @@ class _DashboardViewState extends State<DashboardView> {
     final stream = requestViewModel.watchActiveRequests(
       examId: kExamId,
       createdByUid: _isAssistant ? uid : null,
+      assignedToUid: _isInvigilator ? uid : null,
     );
 
     return StreamBuilder<List<RequestModel>>(
@@ -201,9 +217,7 @@ class _DashboardViewState extends State<DashboardView> {
 
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
-          return const Center(
-            child: CircularProgressIndicator(),
-          );
+          return const Center(child: CircularProgressIndicator());
         }
 
         final requests = snapshot.data ?? [];
@@ -217,14 +231,11 @@ class _DashboardViewState extends State<DashboardView> {
   // Requests Tab
   // ---------------------------------------------------------------------------
 
-  
   Widget _buildRequestsTab() {
     final requestViewModel = context.read<RequestViewModel>();
 
     return StreamBuilder<List<RequestModel>>(
-      stream: requestViewModel.watchActiveRequests(
-        examId: kExamId,
-      ),
+      stream: requestViewModel.watchActiveRequests(examId: kExamId),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
@@ -234,9 +245,7 @@ class _DashboardViewState extends State<DashboardView> {
 
         if (snapshot.connectionState == ConnectionState.waiting &&
             !snapshot.hasData) {
-          return const Center(
-            child: CircularProgressIndicator(),
-          );
+          return const Center(child: CircularProgressIndicator());
         }
 
         final allRequests = snapshot.data ?? [];
@@ -250,7 +259,7 @@ class _DashboardViewState extends State<DashboardView> {
 
           // Status filtering.
           if (selectedStatus != 'All' &&
-              request.status != selectedStatus) {
+              RequestRules.displayStatus(request) != selectedStatus) {
             return false;
           }
 
@@ -470,17 +479,12 @@ class _DashboardViewState extends State<DashboardView> {
                             child: Text('No matching requests found.'),
                           )
                         : ListView.builder(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
                             itemCount: filtered.length,
                             itemBuilder: (context, index) {
                               final request = filtered[index];
 
-                              return _requestListRow(
-                                context,
-                                request,
-                              );
+                              return _requestListRow(context, request);
                             },
                           ),
                   ),
@@ -493,13 +497,11 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  Widget _requestListRow(
-    BuildContext context,
-    RequestModel request,
-  ) {
-    final statusColor = _statusColor(request.status);
+  Widget _requestListRow(BuildContext context, RequestModel request) {
+    final status = RequestRules.displayStatus(request);
+    final statusColor = _statusColor(status);
 
-    final statusBackground = switch (request.status) {
+    final statusBackground = switch (status) {
       'Resolved' => Colors.green.shade100,
       'In Progress' => Colors.blue.shade100,
       'Escalated' => Colors.red.shade100,
@@ -530,20 +532,15 @@ class _DashboardViewState extends State<DashboardView> {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => RequestDetailsPage(
-              request: request,
-            ),
+            builder: (_) =>
+                RequestDetailsPage(request: request, role: widget.role),
           ),
         );
       },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: const BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: Color(0xFFE0E0E0),
-            ),
-          ),
+          border: Border(bottom: BorderSide(color: Color(0xFFE0E0E0))),
         ),
         child: Column(
           children: [
@@ -567,10 +564,7 @@ class _DashboardViewState extends State<DashboardView> {
                   flex: 1,
                   child: Text(
                     request.hall.isEmpty ? '-' : request.hall,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.blue,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: Colors.blue),
                   ),
                 ),
 
@@ -578,10 +572,7 @@ class _DashboardViewState extends State<DashboardView> {
                   flex: 1,
                   child: Text(
                     request.seatNumber,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.blue,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: Colors.blue),
                   ),
                 ),
 
@@ -598,7 +589,7 @@ class _DashboardViewState extends State<DashboardView> {
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
-                        request.status,
+                        status,
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: statusColor,
@@ -618,10 +609,7 @@ class _DashboardViewState extends State<DashboardView> {
               alignment: Alignment.centerLeft,
               child: Text(
                 '${request.category} · $timeAgo',
-                style: const TextStyle(
-                  fontSize: 10,
-                  color: Colors.grey,
-                ),
+                style: const TextStyle(fontSize: 10, color: Colors.grey),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -632,17 +620,10 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  Widget _requestCount(
-    String title,
-    int count,
-    Color color,
-  ) {
+  Widget _requestCount(String title, int count, Color color) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 5,
-          vertical: 12,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 12),
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.10),
           borderRadius: BorderRadius.circular(10),
@@ -682,29 +663,27 @@ class _DashboardViewState extends State<DashboardView> {
 
   //Chat Tab
   Widget _buildChatTab() {
-    return const Center(
-      child: Text('Chat feature coming soon'),
-    );
+    return const Center(child: Text('Chat feature coming soon'));
   }
 
   // ---------------------------------------------------------------------------
   // Home Content
   // ---------------------------------------------------------------------------
 
-  Widget _buildContent(
-    BuildContext context,
-    List<RequestModel> requests,
-  ) {
+  Widget _buildContent(BuildContext context, List<RequestModel> requests) {
     final total = requests.length;
 
-    final pending =
-        requests.where((r) => r.status == 'Pending').length;
+    final pending = requests
+        .where((r) => RequestRules.displayStatus(r) == 'Pending')
+        .length;
 
-    final resolved =
-        requests.where((r) => r.status == 'Resolved').length;
+    final resolved = requests
+        .where((r) => RequestRules.displayStatus(r) == 'Resolved')
+        .length;
 
-    final escalated =
-        requests.where((r) => r.status == 'Escalated').length;
+    final escalated = requests
+        .where((r) => RequestRules.displayStatus(r) == 'Escalated')
+        .length;
 
     final grouped = _groupByCategory(requests);
 
@@ -713,16 +692,12 @@ class _DashboardViewState extends State<DashboardView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Welcome!',
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
+          Text('Welcome!', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 6),
           Text(
             widget.role,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: Colors.blue,
-                ),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: Colors.blue),
           ),
           const SizedBox(height: 20),
 
@@ -734,8 +709,8 @@ class _DashboardViewState extends State<DashboardView> {
             _isChief
                 ? 'Examination Overview'
                 : _isAssistant
-                    ? 'My Submitted Requests'
-                    : 'My Assigned Requests',
+                ? 'My Submitted Requests'
+                : 'My Assigned Requests',
             style: Theme.of(context).textTheme.titleLarge,
           ),
 
@@ -768,12 +743,7 @@ class _DashboardViewState extends State<DashboardView> {
                 Colors.green,
               ),
               if (_isChief)
-                _summaryCard(
-                  'Escalated',
-                  escalated,
-                  Icons.warning,
-                  Colors.red,
-                )
+                _summaryCard('Escalated', escalated, Icons.warning, Colors.red)
               else
                 _summaryCard(
                   'Categories',
@@ -824,9 +794,9 @@ class _DashboardViewState extends State<DashboardView> {
               child: Text('No active requests.'),
             )
           else
-            ...requests.take(5).map(
-                  (request) => _requestCard(context, request),
-                ),
+            ...requests
+                .take(5)
+                .map((request) => _requestCard(context, request)),
 
           const SizedBox(height: 24),
 
@@ -848,11 +818,7 @@ class _DashboardViewState extends State<DashboardView> {
             const Text('No categories to show yet.')
           else
             ...grouped.entries.map(
-              (entry) => _categoryCard(
-                context,
-                entry.key,
-                entry.value,
-              ),
+              (entry) => _categoryCard(context, entry.key, entry.value),
             ),
 
           const SizedBox(height: 20),
@@ -868,9 +834,7 @@ class _DashboardViewState extends State<DashboardView> {
   Widget _examinationInfoCard() {
     return Card(
       elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -878,10 +842,7 @@ class _DashboardViewState extends State<DashboardView> {
           children: [
             const Text(
               'Current Examination',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
             _examInfoRow(
@@ -894,11 +855,7 @@ class _DashboardViewState extends State<DashboardView> {
               'Date',
               '18 November 2026',
             ),
-            _examInfoRow(
-              Icons.access_time,
-              'Time',
-              '9:00 AM - 12:00 PM',
-            ),
+            _examInfoRow(Icons.access_time, 'Time', '9:00 AM - 12:00 PM'),
             _examInfoRow(
               Icons.book_outlined,
               'Subject',
@@ -910,21 +867,13 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  Widget _examInfoRow(
-    IconData icon,
-    String label,
-    String value,
-  ) {
+  Widget _examInfoRow(IconData icon, String label, String value) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            size: 20,
-            color: Colors.blueGrey,
-          ),
+          Icon(icon, size: 20, color: Colors.blueGrey),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -932,10 +881,7 @@ class _DashboardViewState extends State<DashboardView> {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey,
-                  ),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
                 Text(
                   value,
@@ -956,12 +902,7 @@ class _DashboardViewState extends State<DashboardView> {
   // Summary Card
   // ---------------------------------------------------------------------------
 
-  Widget _summaryCard(
-    String title,
-    int value,
-    IconData icon,
-    Color color,
-  ) {
+  Widget _summaryCard(String title, int value, IconData icon, Color color) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -983,10 +924,7 @@ class _DashboardViewState extends State<DashboardView> {
           const SizedBox(height: 8),
           Text(
             value.toString(),
-            style: const TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.bold,
-            ),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 4),
           Text(
@@ -1004,11 +942,9 @@ class _DashboardViewState extends State<DashboardView> {
   // Request Card
   // ---------------------------------------------------------------------------
 
-  Widget _requestCard(
-    BuildContext context,
-    RequestModel request,
-  ) {
-    final statusColor = _statusColor(request.status);
+  Widget _requestCard(BuildContext context, RequestModel request) {
+    final status = RequestRules.displayStatus(request);
+    final statusColor = _statusColor(status);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1038,7 +974,7 @@ class _DashboardViewState extends State<DashboardView> {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(
-                    request.status,
+                    status,
                     style: TextStyle(
                       color: statusColor,
                       fontWeight: FontWeight.bold,
@@ -1061,9 +997,7 @@ class _DashboardViewState extends State<DashboardView> {
               const SizedBox(height: 5),
               Text(
                 'Response: ${request.response}',
-                style: const TextStyle(
-                  fontStyle: FontStyle.italic,
-                ),
+                style: const TextStyle(fontStyle: FontStyle.italic),
               ),
             ],
 
@@ -1071,19 +1005,12 @@ class _DashboardViewState extends State<DashboardView> {
 
             Row(
               children: [
-                const Icon(
-                  Icons.person_outline,
-                  size: 17,
-                  color: Colors.grey,
-                ),
+                const Icon(Icons.person_outline, size: 17, color: Colors.grey),
                 const SizedBox(width: 5),
                 Expanded(
                   child: Text(
                     'Assigned to: ${request.assignedToName ?? 'Handled by Assistant Invigilator'}',
-                    style: const TextStyle(
-                      color: Colors.grey,
-                      fontSize: 13,
-                    ),
+                    style: const TextStyle(color: Colors.grey, fontSize: 13),
                   ),
                 ),
               ],
@@ -1096,10 +1023,8 @@ class _DashboardViewState extends State<DashboardView> {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => _showRequestFormDialog(
-                        context,
-                        existing: request,
-                      ),
+                      onPressed: () =>
+                          _showRequestFormDialog(context, existing: request),
                       icon: const Icon(Icons.edit_outlined),
                       label: const Text('Edit'),
                     ),
@@ -1107,10 +1032,7 @@ class _DashboardViewState extends State<DashboardView> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: () => _confirmArchive(
-                        context,
-                        request,
-                      ),
+                      onPressed: () => _confirmArchive(context, request),
                       icon: const Icon(Icons.archive_outlined),
                       label: const Text('Archive'),
                     ),
@@ -1121,17 +1043,13 @@ class _DashboardViewState extends State<DashboardView> {
 
             // Invigilator can respond to assigned requests.
             if (_isInvigilator &&
-                request.assignedTo ==
-                    FirebaseAuth.instance.currentUser?.uid &&
-                request.status != 'Resolved') ...[
+                request.assignedTo == FirebaseAuth.instance.currentUser?.uid &&
+                RequestRules.displayStatus(request) != 'Resolved') ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () => _showRespondDialog(
-                    context,
-                    request,
-                  ),
+                  onPressed: () => _showRespondDialog(context, request),
                   icon: const Icon(Icons.reply),
                   label: const Text('Respond to Request'),
                 ),
@@ -1152,11 +1070,13 @@ class _DashboardViewState extends State<DashboardView> {
     String name,
     List<RequestModel> items,
   ) {
-    final pending =
-        items.where((r) => r.status != 'Resolved').length;
+    final pending = items
+        .where((r) => RequestRules.displayStatus(r) != 'Resolved')
+        .length;
 
-    final resolved =
-        items.where((r) => r.status == 'Resolved').length;
+    final resolved = items
+        .where((r) => RequestRules.displayStatus(r) == 'Resolved')
+        .length;
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1164,17 +1084,9 @@ class _DashboardViewState extends State<DashboardView> {
         contentPadding: const EdgeInsets.all(12),
         leading: CircleAvatar(
           backgroundColor: Colors.blue.shade50,
-          child: const Icon(
-            Icons.assignment_outlined,
-            color: Colors.blue,
-          ),
+          child: const Icon(Icons.assignment_outlined, color: Colors.blue),
         ),
-        title: Text(
-          name,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
+        title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Column(
@@ -1186,15 +1098,8 @@ class _DashboardViewState extends State<DashboardView> {
             ],
           ),
         ),
-        trailing: const Icon(
-          Icons.arrow_forward_ios,
-          size: 16,
-        ),
-        onTap: () => _showCategoryDetails(
-          context,
-          name,
-          items,
-        ),
+        trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+        onTap: () => _showCategoryDetails(context, name, items),
       ),
     );
   }
@@ -1203,17 +1108,11 @@ class _DashboardViewState extends State<DashboardView> {
   // Request Form Dialog
   // ---------------------------------------------------------------------------
 
-  void _showRequestFormDialog(
-    BuildContext context, {
-    RequestModel? existing,
-  }) {
+  void _showRequestFormDialog(BuildContext context, {RequestModel? existing}) {
     showDialog(
       context: context,
       builder: (dialogContext) {
-        return RequestFormDialog(
-          existing: existing,
-          examId: kExamId,
-        );
+        return RequestFormDialog(existing: existing, examId: kExamId);
       },
     );
   }
@@ -1222,10 +1121,7 @@ class _DashboardViewState extends State<DashboardView> {
   // Archive Dialog
   // ---------------------------------------------------------------------------
 
-  void _confirmArchive(
-    BuildContext context,
-    RequestModel request,
-  ) {
+  void _confirmArchive(BuildContext context, RequestModel request) {
     final requestViewModel = context.read<RequestViewModel>();
     final messenger = ScaffoldMessenger.of(context);
 
@@ -1245,8 +1141,9 @@ class _DashboardViewState extends State<DashboardView> {
             ),
             ElevatedButton(
               onPressed: () async {
-                final success =
-                    await requestViewModel.archiveRequest(request.id);
+                final success = await requestViewModel.archiveRequest(
+                  request.id,
+                );
 
                 if (!dialogContext.mounted) return;
 
@@ -1258,7 +1155,7 @@ class _DashboardViewState extends State<DashboardView> {
                       success
                           ? 'Request archived.'
                           : requestViewModel.errorMessage ??
-                              'Failed to archive request.',
+                                'Failed to archive request.',
                     ),
                   ),
                 );
@@ -1275,10 +1172,7 @@ class _DashboardViewState extends State<DashboardView> {
   // Respond Dialog
   // ---------------------------------------------------------------------------
 
-  void _showRespondDialog(
-    BuildContext context,
-    RequestModel request,
-  ) {
+  void _showRespondDialog(BuildContext context, RequestModel request) {
     showDialog(
       context: context,
       builder: (dialogContext) {
@@ -1287,11 +1181,7 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-
-  void _showRequestDetails(
-    BuildContext context,
-    RequestModel request,
-  ) {
+  void _showRequestDetails(BuildContext context, RequestModel request) {
     showDialog(
       context: context,
       builder: (dialogContext) {
@@ -1313,7 +1203,7 @@ class _DashboardViewState extends State<DashboardView> {
                 Text('Request ID: ${request.id}'),
                 Text('Hall: ${request.hall}'),
                 Text('Seat: ${request.seatNumber}'),
-                Text('Status: ${request.status}'),
+                Text('Status: ${RequestRules.displayStatus(request)}'),
                 const SizedBox(height: 12),
                 const Text(
                   'Description',
@@ -1369,9 +1259,7 @@ class _DashboardViewState extends State<DashboardView> {
                         child: ListTile(
                           title: Text(
                             'Seat ${request.seatNumber}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                            ),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1380,9 +1268,11 @@ class _DashboardViewState extends State<DashboardView> {
                               Text(request.description),
                               const SizedBox(height: 5),
                               Text(
-                                request.status,
+                                RequestRules.displayStatus(request),
                                 style: TextStyle(
-                                  color: _statusColor(request.status),
+                                  color: _statusColor(
+                                    RequestRules.displayStatus(request),
+                                  ),
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -1413,15 +1303,10 @@ class RequestFormDialog extends StatefulWidget {
   final RequestModel? existing;
   final String examId;
 
-  const RequestFormDialog({
-    super.key,
-    this.existing,
-    required this.examId,
-  });
+  const RequestFormDialog({super.key, this.existing, required this.examId});
 
   @override
-  State<RequestFormDialog> createState() =>
-      _RequestFormDialogState();
+  State<RequestFormDialog> createState() => _RequestFormDialogState();
 }
 
 class _RequestFormDialogState extends State<RequestFormDialog> {
@@ -1444,8 +1329,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
       text: widget.existing?.description ?? '',
     );
 
-    selectedCategory =
-        widget.existing?.category ?? kCategories.first;
+    selectedCategory = widget.existing?.category ?? kCategories.first;
 
     if (!kCategories.contains(selectedCategory)) {
       selectedCategory = kCategories.first;
@@ -1459,7 +1343,6 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
     super.dispose();
   }
 
-  
   Future<void> _submit() async {
     final seat = seatController.text.trim();
     final description = descriptionController.text.trim();
@@ -1470,9 +1353,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
     if (seat.isEmpty || description.isEmpty) {
       messenger.showSnackBar(
         const SnackBar(
-          content: Text(
-            'Please enter both seat number and description.',
-          ),
+          content: Text('Please enter both seat number and description.'),
         ),
       );
       return;
@@ -1490,14 +1371,11 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
 
     if (isEditing) {
       // Existing request: update it normally.
-      success = await requestViewModel.updateRequest(
-        widget.existing!.id,
-        {
-          'category': selectedCategory,
-          'seatNumber': seat,
-          'description': description,
-        },
-      );
+      success = await requestViewModel.updateRequest(widget.existing!.id, {
+        'category': selectedCategory,
+        'seatNumber': seat,
+        'description': description,
+      });
     } else {
       // New request: retrieve the complete created request.
       createdRequest = await requestViewModel.createRequest(
@@ -1526,9 +1404,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
         createdRequest.assignedTo!.isNotEmpty) {
       navigator.push(
         MaterialPageRoute(
-          builder: (_) => StaffAssignmentPage(
-            request: createdRequest!,
-          ),
+          builder: (_) => StaffAssignmentPage(request: createdRequest!),
         ),
       );
 
@@ -1541,23 +1417,20 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
         content: Text(
           success
               ? (isEditing
-                  ? 'Request updated.'
-                  : 'Request created successfully.')
+                    ? 'Request updated.'
+                    : 'Request created successfully.')
               : errorMessage ?? 'Failed to save request.',
         ),
       ),
     );
   }
 
-
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.existing != null;
 
     return AlertDialog(
-      title: Text(
-        isEditing ? 'Edit Request' : 'Create Request',
-      ),
+      title: Text(isEditing ? 'Edit Request' : 'Create Request'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1566,11 +1439,16 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
             const Text('Category'),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: selectedCategory,
               items: kCategories.map((category) {
-                return DropdownMenuItem(
+                return DropdownMenuItem<String>(
                   value: category,
-                  child: Text(category),
+                  child: Text(
+                    category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 );
               }).toList(),
               onChanged: isSubmitting
@@ -1582,9 +1460,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
                         });
                       }
                     },
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(border: OutlineInputBorder()),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -1610,9 +1486,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: isSubmitting
-              ? null
-              : () => Navigator.pop(context),
+          onPressed: isSubmitting ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         ElevatedButton(
@@ -1621,9 +1495,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
               ? const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                  ),
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Text(isEditing ? 'Save' : 'Submit'),
         ),
@@ -1639,10 +1511,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
 class RespondDialog extends StatefulWidget {
   final RequestModel request;
 
-  const RespondDialog({
-    super.key,
-    required this.request,
-  });
+  const RespondDialog({super.key, required this.request});
 
   @override
   State<RespondDialog> createState() => _RespondDialogState();
@@ -1673,9 +1542,7 @@ class _RespondDialogState extends State<RespondDialog> {
 
     if (text.isEmpty) {
       messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a response.'),
-        ),
+        const SnackBar(content: Text('Please enter a response.')),
       );
       return;
     }
@@ -1721,9 +1588,7 @@ class _RespondDialogState extends State<RespondDialog> {
           children: [
             Text(
               request.category,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
             Text('Seat Number: ${request.seatNumber}'),
@@ -1746,9 +1611,7 @@ class _RespondDialogState extends State<RespondDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: isSubmitting
-              ? null
-              : () => Navigator.pop(context),
+          onPressed: isSubmitting ? null : () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         ElevatedButton(
@@ -1757,9 +1620,7 @@ class _RespondDialogState extends State<RespondDialog> {
               ? const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                  ),
+                  child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Text('Submit Response'),
         ),

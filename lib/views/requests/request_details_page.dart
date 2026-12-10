@@ -1,403 +1,549 @@
-
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/request_model.dart';
-import 'staff_assignment_page.dart';
+import '../../utils/request_status.dart';
+import '../../viewmodels/request_viewmodel.dart';
+import '../dashboards/dashboard_view.dart';
+import 'status_timeline.dart';
+import 'update_status_sheet.dart';
 
+const Color _navy = Color(0xFF2B5278);
 
+/// Live request details page.
+/// Listens to Firestore so changes made by other staff appear automatically.
 class RequestDetailsPage extends StatelessWidget {
   final RequestModel request;
+  final String role;
 
   const RequestDetailsPage({
     super.key,
     required this.request,
+    this.role = 'Assistant Invigilator',
   });
 
-  Color get _statusColor {
-    switch (request.status) {
-      case 'Resolved':
-        return Colors.green;
-      case 'In Progress':
-        return Colors.blue;
-      case 'Escalated':
-        return Colors.red;
-      default:
-        return Colors.orange;
-    }
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<RequestModel?>(
+      stream: context.read<RequestViewModel>().watchRequest(request.id),
+      initialData: request,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Request Details')),
+            body: const Center(child: Text('Unable to load request details.')),
+          );
+        }
+
+        final req = snapshot.data;
+
+        if (req == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Request Details')),
+            body: const Center(child: Text('This request no longer exists.')),
+          );
+        }
+
+        return Scaffold(
+          backgroundColor: Colors.white,
+          appBar: AppBar(
+            backgroundColor: Colors.white,
+            elevation: 0,
+            foregroundColor: const Color(0xFF172B4D),
+            title: const Text(
+              'Request Details',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+          ),
+          body: SafeArea(child: _body(context, req)),
+        );
+      },
+    );
   }
 
-  Color get _statusBackground {
-    switch (request.status) {
-      case 'Resolved':
-        return Colors.green.shade50;
-      case 'In Progress':
-        return Colors.blue.shade50;
-      case 'Escalated':
-        return Colors.red.shade50;
-      default:
-        return Colors.orange.shade50;
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
+  String _raisedText(RequestModel req) {
+    final createdAt = req.createdAt?.toDate();
+
+    if (createdAt == null) {
+      return 'Submission time unavailable';
     }
-  }
 
-  String _formatRaisedTime() {
-    final createdAt = request.createdAt?.toDate();
-
-    if (createdAt == null) return 'Submission time unavailable';
-
-    final now = DateTime.now();
     final time = TimeOfDay.fromDateTime(createdAt);
-
     final hour = time.hourOfPeriod == 0 ? 12 : time.hourOfPeriod;
     final minute = time.minute.toString().padLeft(2, '0');
     final period = time.period == DayPeriod.am ? 'AM' : 'PM';
-
     final timeText = '$hour:$minute $period';
+
+    final now = DateTime.now();
 
     if (createdAt.year == now.year &&
         createdAt.month == now.month &&
         createdAt.day == now.day) {
-      return 'Raised by you today at $timeText';
+      return 'Raised today at $timeText';
     }
 
     final day = createdAt.day.toString().padLeft(2, '0');
     final month = createdAt.month.toString().padLeft(2, '0');
-    final year = createdAt.year;
 
-    return 'Raised on $day/$month/$year at $timeText';
+    return 'Raised on $day/$month/${createdAt.year} at $timeText';
   }
 
-  String _formatDate(Timestamp? timestamp) {
+  String _dateText(Timestamp? timestamp) {
     if (timestamp == null) return 'Date unavailable';
 
     final date = timestamp.toDate();
 
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
 
     return '${date.day} ${months[date.month - 1]} ${date.year}';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final responsiblePerson =
-        request.assignedToName ?? 'Not assigned';
-
-    return Scaffold(
-      backgroundColor: Colors.white,
-
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        foregroundColor: const Color(0xFF172B4D),
-        title: const Text(
-          'View Request Details',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+  Widget _title(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.bold,
+        color: Color(0xFF172B4D),
       ),
+    );
+  }
 
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _button(String label, VoidCallback onPressed, {Color? color}) {
+    return SizedBox(
+      width: double.infinity,
+      height: 46,
+      child: ElevatedButton(
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color ?? _navy,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        ),
+        child: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Page body
+  // ---------------------------------------------------------------------------
+
+  Widget _body(BuildContext context, RequestModel req) {
+    final status = RequestRules.displayStatus(req);
+    final delayed = RequestRules.isDelayed(req);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Delayed banner.
+          if (delayed) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.red.shade50,
+                border: Border.all(color: Colors.red.shade200),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.red),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Delayed: pending beyond the time limit '
+                      '($kEscalationMinutes min). '
+                      'Escalated to the Chief Invigilator.',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          // Request code and Live tag.
+          Row(
             children: [
-              // Request ID.
-              Text(
-                'REQUEST #${request.requestCode.isNotEmpty? request.requestCode: request.id}',
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey,
-                  letterSpacing: 0.3,
-                ),
-              ),
-
-              const SizedBox(height: 10),
-
-              // Request category.
-              Text(
-                request.category,
-                style: const TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF172B4D),
-                ),
-              ),
-
-              const SizedBox(height: 6),
-
-              // Submission time.
-              Text(
-                _formatRaisedTime(),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.blueGrey,
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              // Status.
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: _statusBackground,
-                  borderRadius: BorderRadius.circular(5),
-                ),
+              Expanded(
                 child: Text(
-                  request.status,
-                  style: TextStyle(
-                    color: _statusColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                  'REQUEST #${req.requestCode.isNotEmpty ? req.requestCode : req.id}',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey,
+                    letterSpacing: 0.3,
                   ),
                 ),
               ),
+              const LivePill(),
+            ],
+          ),
 
-              const SizedBox(height: 18),
+          const SizedBox(height: 10),
 
-              // Examination location card.
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF4F6FA),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Hall ${request.hall} · ${request.seatNumber}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF172B4D),
-                      ),
-                    ),
+          Text(
+            req.category,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF172B4D),
+            ),
+          ),
 
-                    const SizedBox(height: 8),
+          const SizedBox(height: 6),
 
-                    const Text(
-                      'Examination assistance request',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.blueGrey,
-                      ),
-                    ),
+          Text(
+            _raisedText(req),
+            style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+          ),
 
-                    const SizedBox(height: 10),
+          const SizedBox(height: 12),
 
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.access_time,
-                          size: 14,
-                          color: Colors.blueGrey,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          _formatDate(request.createdAt),
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.blueGrey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+          // Current status.
+          StatusChip(status: status),
 
-              const SizedBox(height: 22),
+          const SizedBox(height: 18),
 
-              // Description.
-              const Text(
-                'Request description',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF172B4D),
-                ),
-              ),
-
-              const SizedBox(height: 8),
-
-              Text(
-                request.description,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.6,
-                  color: Colors.blueGrey,
-                ),
-              ),
-
-              const SizedBox(height: 22),
-
-              // Responsible person.
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    color: const Color(0xFFE5EAF1),
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 17,
-                      backgroundColor: const Color(0xFFF0F3FA),
-                      child: const Icon(
-                        Icons.people_outline,
-                        color: Colors.blueGrey,
-                        size: 19,
-                      ),
-                    ),
-
-                    const SizedBox(width: 10),
-
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'RESPONSIBLE PERSON',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-
-                          const SizedBox(height: 5),
-
-                          Text(
-                            responsiblePerson,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF172B4D),
-                            ),
-                          ),
-
-                          const SizedBox(height: 3),
-
-                          Text(
-                            request.assignedToName == null
-                                ? 'Awaiting assignment'
-                                : 'Assigned staff',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.blueGrey,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              if (request.response.isNotEmpty) ...[
-                const SizedBox(height: 22),
-
-                const Text(
-                  'Response / Instructions',
-                  style: TextStyle(
-                    fontSize: 13,
+          // Examination location.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF4F6FA),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Hall ${req.hall} · ${req.seatNumber}',
+                  style: const TextStyle(
+                    fontSize: 14,
                     fontWeight: FontWeight.bold,
                     color: Color(0xFF172B4D),
                   ),
                 ),
-
                 const SizedBox(height: 8),
-
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.green.shade50,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    request.response,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.5,
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.access_time,
+                      size: 14,
+                      color: Colors.blueGrey,
                     ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _dateText(req.createdAt),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Colors.blueGrey,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+
+          // Request description.
+          _title('Request description'),
+          const SizedBox(height: 8),
+
+          Text(
+            req.description,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.6,
+              color: Colors.blueGrey,
+            ),
+          ),
+
+          const SizedBox(height: 22),
+
+          // Responsible person.
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(color: const Color(0xFFE5EAF1)),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                const CircleAvatar(
+                  radius: 17,
+                  backgroundColor: Color(0xFFF0F3FA),
+                  child: Icon(
+                    Icons.people_outline,
+                    color: Colors.blueGrey,
+                    size: 19,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'RESPONSIBLE PERSON',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blueGrey,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        req.assignedToName ?? 'Assistant Invigilator',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF172B4D),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        req.assignedToName == null
+                            ? 'Handled by the Assistant Invigilator'
+                            : 'Assigned staff',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          color: Colors.blueGrey,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
-
-              const SizedBox(height: 45),
-
-              // Chat button placeholder.
-              SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: ElevatedButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Request chat has not been connected yet.',
-                        ),
-                      ),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF424242),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                  ),
-                  child: const Text(
-                    'Open Request Chat',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 12),
-
-              Center(
-                child: TextButton(
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Group chat has not been connected yet.',
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text(
-                    'Or open Group Chat',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.blue,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
+
+          // Response / instructions.
+          if (req.response.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            _title('Response / Instructions'),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.green.shade50,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                req.response,
+                style: const TextStyle(fontSize: 12, height: 1.5),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 22),
+
+          // Status timeline.
+          _title('Status Timeline'),
+          const SizedBox(height: 12),
+          StatusTimeline(request: req),
+
+          const SizedBox(height: 20),
+
+          // Role-based actions.
+          ..._actions(context, req),
+
+          const SizedBox(height: 12),
+
+          // Request Chat placeholder.
+          _button('Open Request Chat', () {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Request chat has not been connected yet.'),
+              ),
+            );
+          }, color: const Color(0xFF424242)),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Role-based actions
+  // ---------------------------------------------------------------------------
+
+  List<Widget> _actions(BuildContext context, RequestModel req) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final isAssistant = role == 'Assistant Invigilator';
+    final isCreator = req.createdBy == uid;
+
+    // Chief Invigilator is view-only.
+    final canHandle =
+        role != 'Chief Invigilator' && RequestRules.canHandle(req, role);
+
+    final widgets = <Widget>[];
+
+    // Acknowledge or update status.
+    if (canHandle && req.status == RequestStatus.pending) {
+      widgets.add(
+        _button('Acknowledge Request', () => _acknowledge(context, req)),
+      );
+    } else if (canHandle && RequestStatus.nextOptions(req.status).isNotEmpty) {
+      widgets.add(
+        _button('Update Status', () => showUpdateStatusSheet(context, req)),
+      );
+    }
+
+    // Edit: only the creator, only while Pending.
+    if (isAssistant && isCreator && req.status == RequestStatus.pending) {
+      if (widgets.isNotEmpty) {
+        widgets.add(const SizedBox(height: 10));
+      }
+
+      widgets.add(
+        _button('Edit Request', () {
+          showDialog(
+            context: context,
+            builder: (_) =>
+                RequestFormDialog(existing: req, examId: req.examId),
+          );
+        }),
+      );
+    }
+
+    // Archive: only the creator, only after Resolved.
+    if (isAssistant && isCreator && req.status == RequestStatus.resolved) {
+      widgets.add(
+        _button('Archive Request', () => _confirmArchive(context, req)),
+      );
+    }
+
+    // View-only note.
+    if (widgets.isEmpty &&
+        isAssistant &&
+        req.status != RequestStatus.resolved) {
+      widgets.add(
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFB2F5DC),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Text(
+            'View only. Update Status appears when the request is '
+            'assigned to you.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12),
+          ),
+        ),
+      );
+    }
+
+    return widgets;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Acknowledge request
+  // ---------------------------------------------------------------------------
+
+  Future<void> _acknowledge(BuildContext context, RequestModel req) async {
+    final viewModel = context.read<RequestViewModel>();
+
+    final success = await viewModel.updateStatus(
+      req.id,
+      RequestStatus.acknowledged,
+    );
+
+    if (!context.mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? 'Request acknowledged.'
+              : viewModel.errorMessage ?? 'Failed to acknowledge request.',
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Archive request
+  // ---------------------------------------------------------------------------
+
+  Future<void> _confirmArchive(BuildContext context, RequestModel req) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Archive Request'),
+        content: Text(
+          'Are you sure you want to archive request '
+          '${req.requestCode.isNotEmpty ? req.requestCode : req.id}?\n\n'
+          'This request will be removed from the active request list '
+          'but its historical record will be retained.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext, false);
+            },
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(dialogContext, true);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Archive'),
+          ),
+        ],
+      ),
+    );
+
+    if (!context.mounted || confirmed != true) return;
+
+    final viewModel = context.read<RequestViewModel>();
+
+    final success = await viewModel.archiveRequest(req.id);
+
+    if (!context.mounted) return;
+
+    if (success) {
+      Navigator.pop(context);
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? 'Request archived.'
+              : viewModel.errorMessage ?? 'Failed to archive request.',
         ),
       ),
     );

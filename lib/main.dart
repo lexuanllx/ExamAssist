@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -16,19 +15,13 @@ import 'viewmodels/request_viewmodel.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(
-          create: (_) => AuthViewModel(),
-        ),
-         ChangeNotifierProvider(
-          create: (_) => RequestViewModel(),
-         ),
+        ChangeNotifierProvider(create: (_) => AuthViewModel()),
+        ChangeNotifierProvider(create: (_) => RequestViewModel()),
       ],
       child: const ExamAssistApp(),
     ),
@@ -43,10 +36,7 @@ class ExamAssistApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'ExamAssist',
-      theme: ThemeData(
-        colorSchemeSeed: Colors.blue,
-        useMaterial3: true,
-      ),
+      theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
       home: const AuthGate(),
     );
   }
@@ -80,14 +70,11 @@ class AuthGate extends StatelessWidget {
           builder: (context, userSnapshot) {
             if (userSnapshot.hasError) {
               return const Scaffold(
-                body: Center(
-                  child: Text('Unable to load user profile.'),
-                ),
+                body: Center(child: Text('Unable to load user profile.')),
               );
             }
 
-            if (!userSnapshot.hasData ||
-                !userSnapshot.data!.exists) {
+            if (!userSnapshot.hasData || !userSnapshot.data!.exists) {
               return Scaffold(
                 body: Center(
                   child: Column(
@@ -113,27 +100,18 @@ class AuthGate extends StatelessWidget {
 
             if (role == null || role.isEmpty) {
               return const Scaffold(
-                body: Center(
-                  child: Text('User role not assigned'),
-                ),
+                body: Center(child: Text('User role not assigned')),
               );
             }
 
             switch (role) {
               case 'Assistant Invigilator':
-                return DashboardView(role: role);
-
               case 'Invigilator':
-                return const InvigilatorDashboardView();
-
               case 'Chief Invigilator':
-                return const ChiefInvigilatorDashboardView();
-
+                return DashboardView(role: role);
               default:
                 return const Scaffold(
-                  body: Center(
-                    child: Text('Invalid user role'),
-                  ),
+                  body: Center(child: Text('Invalid user role')),
                 );
             }
           },
