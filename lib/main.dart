@@ -11,6 +11,7 @@ import 'views/auth/login_view.dart';
 import 'views/dashboards/dashboard_view.dart';
 import 'views/dashboards/invigilator_dashboard_view.dart';
 import 'views/dashboards/chief_invigilator_dashboard_view.dart';
+import 'viewmodels/request_viewmodel.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,9 @@ void main() async {
         ChangeNotifierProvider(
           create: (_) => AuthViewModel(),
         ),
+         ChangeNotifierProvider(
+          create: (_) => RequestViewModel(),
+         ),
       ],
       child: const ExamAssistApp(),
     ),

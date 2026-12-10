@@ -1,42 +1,28 @@
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/request_model.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/profile_viewmodel.dart';
+import '../../viewmodels/request_viewmodel.dart';
 import '../profile/profile_view.dart';
+import '../requests/request_details_page.dart';
+import '../requests/staff_assignment_page.dart';
 
-// Represents a request displayed in the category details.
-class DashboardRequest {
-  final String seatNumber;
-  final String status;
-  final String description;
+const String kExamId = 'exam001';
 
-  const DashboardRequest({
-    required this.seatNumber,
-    required this.status,
-    required this.description,
-  });
-}
+const List<String> kCategories = [
+  'Question Clarification',
+  'Incorrect Examination Question',
+  'Missing Examination Paper',
+  'Additional Answer Booklet',
+  'Washroom Assistance',
+  'Other Assistance',
+];
 
-// Represents a request category and its statistics.
-class DashboardCategory {
-  final String name;
-  final int total;
-  final int pending;
-  final int resolved;
-  final List<DashboardRequest> requests;
-
-  const DashboardCategory({
-    required this.name,
-    required this.total,
-    required this.pending,
-    required this.resolved,
-    required this.requests,
-  });
-}
-
-class DashboardView extends StatelessWidget {
+class DashboardView extends StatefulWidget {
   final String role;
 
   const DashboardView({
@@ -44,7 +30,841 @@ class DashboardView extends StatelessWidget {
     required this.role,
   });
 
-  // Current examination information.
+  @override
+  State<DashboardView> createState() => _DashboardViewState();
+}
+
+class _DashboardViewState extends State<DashboardView> {
+  int selectedIndex = 0;
+
+  String searchText = '';
+  String selectedCategory = 'All Category';
+  String selectedStatus = 'All';
+
+  final List<String> statusFilters = [
+    'All',
+    'Pending',
+    'In Progress',
+    'Resolved',
+  ];
+
+  bool get _isChief => widget.role == 'Chief Invigilator';
+  bool get _isAssistant => widget.role == 'Assistant Invigilator';
+  bool get _isInvigilator => widget.role == 'Invigilator';
+
+  String get _pageTitle {
+    switch (selectedIndex) {
+      case 1:
+        return 'Requests List';
+      case 2:
+        return 'Chat';
+      case 3:
+        return 'My Profile';
+      default:
+        return 'ExamAssist';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'Resolved':
+        return Colors.green;
+      case 'Escalated':
+        return Colors.red;
+      case 'In Progress':
+        return Colors.blue;
+      case 'Acknowledged':
+        return Colors.orange;
+      default:
+        return Colors.orange;
+    }
+  }
+
+  Map<String, List<RequestModel>> _groupByCategory(
+    List<RequestModel> requests,
+  ) {
+    final map = <String, List<RequestModel>>{};
+
+    for (final request in requests) {
+      map.putIfAbsent(request.category, () => []).add(request);
+    }
+
+    return map;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Main Build
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_isChief && !_isAssistant && !_isInvigilator) {
+      return const Scaffold(
+        body: Center(
+          child: Text('Account role not assigned.'),
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_pageTitle),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Logout',
+            onPressed: () async {
+              await context.read<AuthViewModel>().logout();
+            },
+          ),
+        ],
+      ),
+
+      // Three main pages.
+      body: IndexedStack(
+      index: selectedIndex,
+      children: [
+        _buildHomeTab(),
+        _buildRequestsTab(),
+        _buildChatTab(),
+        _buildProfileTab(),
+      ],
+    ),
+
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: selectedIndex,
+      onDestinationSelected: (index) {
+        setState(() {
+          selectedIndex = index;
+        });
+      },
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home),
+          label: 'Home',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.assignment_outlined),
+          selectedIcon: Icon(Icons.assignment),
+          label: 'Requests',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.chat_bubble_outline),
+          selectedIcon: Icon(Icons.chat_bubble),
+          label: 'Chat',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
+          label: 'Profile',
+        ),
+      ],
+    ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Home Tab
+  // ---------------------------------------------------------------------------
+
+  Widget _buildHomeTab() {
+    final requestViewModel = context.read<RequestViewModel>();
+
+    // Assistant Invigilators see their submitted requests on Home.
+    // Other roles see all active examination requests.
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    final stream = requestViewModel.watchActiveRequests(
+      examId: kExamId,
+      createdByUid: _isAssistant ? uid : null,
+    );
+
+    return StreamBuilder<List<RequestModel>>(
+      stream: stream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(
+                'Failed to load requests.\n${snapshot.error}',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
+        final requests = snapshot.data ?? [];
+
+        return _buildContent(context, requests);
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Requests Tab
+  // ---------------------------------------------------------------------------
+
+  
+  Widget _buildRequestsTab() {
+    final requestViewModel = context.read<RequestViewModel>();
+
+    return StreamBuilder<List<RequestModel>>(
+      stream: requestViewModel.watchActiveRequests(
+        examId: kExamId,
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Text('Failed to load requests: ${snapshot.error}'),
+          );
+        }
+
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
+        final allRequests = snapshot.data ?? [];
+
+        // Category filtering.
+        var filtered = allRequests.where((request) {
+          if (selectedCategory != 'All Category' &&
+              request.category != selectedCategory) {
+            return false;
+          }
+
+          // Status filtering.
+          if (selectedStatus != 'All' &&
+              request.status != selectedStatus) {
+            return false;
+          }
+
+          // Search filtering.
+          // Search filtering.
+          final query = searchText.trim().toLowerCase();
+
+          if (query.isNotEmpty) {
+            final searchable = [
+              request.requestCode,
+              request.category,
+              request.seatNumber,
+              request.hall,
+              request.description,
+            ].join(' ').toLowerCase();
+
+            if (!searchable.contains(query)) {
+              return false;
+            }
+          }
+
+          return true;
+        }).toList();
+
+        return Column(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Search field.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                    child: TextField(
+                      decoration: InputDecoration(
+                        hintText: 'Search',
+                        prefixIcon: const Icon(Icons.search),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ),
+                      ),
+                      onChanged: (value) {
+                        setState(() {
+                          searchText = value;
+                        });
+                      },
+                    ),
+                  ),
+
+                  // Category dropdown.
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: DropdownButtonFormField<String>(
+                      initialValue: selectedCategory,
+                      decoration: InputDecoration(
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                      ),
+                      items: [
+                        const DropdownMenuItem(
+                          value: 'All Category',
+                          child: Text('All Category'),
+                        ),
+                        ...kCategories.map(
+                          (category) => DropdownMenuItem(
+                            value: category,
+                            child: Text(
+                              category,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() {
+                            selectedCategory = value;
+                          });
+                        }
+                      },
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Status filter tabs.
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: statusFilters.map((status) {
+                        final selected = selectedStatus == status;
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            label: Text(status),
+                            selected: selected,
+                            showCheckmark: false,
+                            onSelected: (_) {
+                              setState(() {
+                                selectedStatus = status;
+                              });
+                            },
+                            selectedColor: Colors.blue.shade100,
+                            backgroundColor: Colors.grey.shade100,
+                            labelStyle: TextStyle(
+                              fontSize: 12,
+                              color: selected
+                                  ? Colors.blue.shade900
+                                  : Colors.black87,
+                              fontWeight: selected
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                            shape: const StadiumBorder(),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // Request count.
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          selectedStatus == 'All'
+                              ? 'All Requests'
+                              : '$selectedStatus Requests',
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '${filtered.length} requests',
+                          style: const TextStyle(
+                            color: Colors.grey,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Table header.
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: const [
+                        Expanded(
+                          flex: 4,
+                          child: Text(
+                            'Request ID ↑',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 1,
+                          child: Text(
+                            'Hall',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 1,
+                          child: Text(
+                            'Seat',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            'Status',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const Divider(height: 12),
+
+                  // Request list.
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text('No matching requests found.'),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                            ),
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) {
+                              final request = filtered[index];
+
+                              return _requestListRow(
+                                context,
+                                request,
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _requestListRow(
+    BuildContext context,
+    RequestModel request,
+  ) {
+    final statusColor = _statusColor(request.status);
+
+    final statusBackground = switch (request.status) {
+      'Resolved' => Colors.green.shade100,
+      'In Progress' => Colors.blue.shade100,
+      'Escalated' => Colors.red.shade100,
+      _ => Colors.orange.shade100,
+    };
+
+    // Calculate time since request was created.
+    String timeAgo = '';
+
+    final createdAt = request.createdAt?.toDate();
+
+    if (createdAt != null) {
+      final difference = DateTime.now().difference(createdAt);
+
+      if (difference.inMinutes < 1) {
+        timeAgo = 'Just now';
+      } else if (difference.inMinutes < 60) {
+        timeAgo = '${difference.inMinutes} min ago';
+      } else if (difference.inHours < 24) {
+        timeAgo = '${difference.inHours} hr ago';
+      } else {
+        timeAgo = '${difference.inDays} days ago';
+      }
+    }
+
+    return InkWell(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RequestDetailsPage(
+              request: request,
+            ),
+          ),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: Color(0xFFE0E0E0),
+            ),
+          ),
+        ),
+        child: Column(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    request.requestCode.isNotEmpty
+                        ? request.requestCode
+                        : 'Code unavailable',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+
+                Expanded(
+                  flex: 1,
+                  child: Text(
+                    request.hall.isEmpty ? '-' : request.hall,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.blue,
+                    ),
+                  ),
+                ),
+
+                Expanded(
+                  flex: 1,
+                  child: Text(
+                    request.seatNumber,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.blue,
+                    ),
+                  ),
+                ),
+
+                Expanded(
+                  flex: 2,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBackground,
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        request.status,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 5),
+
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '${request.category} · $timeAgo',
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: Colors.grey,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _requestCount(
+    String title,
+    int count,
+    Color color,
+  ) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 5,
+          vertical: 12,
+        ),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(
+              count.toString(),
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 10),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Profile Tab
+  // ---------------------------------------------------------------------------
+
+  Widget _buildProfileTab() {
+    return ChangeNotifierProvider(
+      create: (_) => ProfileViewModel(),
+      child: const ProfileView(),
+    );
+  }
+
+  //Chat Tab
+  Widget _buildChatTab() {
+    return const Center(
+      child: Text('Chat feature coming soon'),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Home Content
+  // ---------------------------------------------------------------------------
+
+  Widget _buildContent(
+    BuildContext context,
+    List<RequestModel> requests,
+  ) {
+    final total = requests.length;
+
+    final pending =
+        requests.where((r) => r.status == 'Pending').length;
+
+    final resolved =
+        requests.where((r) => r.status == 'Resolved').length;
+
+    final escalated =
+        requests.where((r) => r.status == 'Escalated').length;
+
+    final grouped = _groupByCategory(requests);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Welcome!',
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            widget.role,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: Colors.blue,
+                ),
+          ),
+          const SizedBox(height: 20),
+
+          _examinationInfoCard(),
+
+          const SizedBox(height: 24),
+
+          Text(
+            _isChief
+                ? 'Examination Overview'
+                : _isAssistant
+                    ? 'My Submitted Requests'
+                    : 'My Assigned Requests',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+
+          const SizedBox(height: 12),
+
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 1.2,
+            children: [
+              _summaryCard(
+                'Total Requests',
+                total,
+                Icons.assignment,
+                Colors.blue,
+              ),
+              _summaryCard(
+                'Pending',
+                pending,
+                Icons.pending_actions,
+                Colors.orange,
+              ),
+              _summaryCard(
+                'Resolved',
+                resolved,
+                Icons.check_circle,
+                Colors.green,
+              ),
+              if (_isChief)
+                _summaryCard(
+                  'Escalated',
+                  escalated,
+                  Icons.warning,
+                  Colors.red,
+                )
+              else
+                _summaryCard(
+                  'Categories',
+                  grouped.length,
+                  Icons.category,
+                  Colors.purple,
+                ),
+            ],
+          ),
+
+          // Create Request button.
+          if (_isAssistant) ...[
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => _showRequestFormDialog(context),
+                icon: const Icon(Icons.add),
+                label: const Text('Create Request'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 28),
+
+          Text(
+            'Recent Active Requests',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+
+          const SizedBox(height: 6),
+
+          const Text(
+            'Live list of student assistance requests and their status.',
+            style: TextStyle(color: Colors.grey),
+          ),
+
+          const SizedBox(height: 12),
+
+          if (requests.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('No active requests.'),
+            )
+          else
+            ...requests.take(5).map(
+                  (request) => _requestCard(context, request),
+                ),
+
+          const SizedBox(height: 24),
+
+          Text(
+            'Request Categories',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+
+          const SizedBox(height: 6),
+
+          const Text(
+            'Select a category to view its request details.',
+            style: TextStyle(color: Colors.grey),
+          ),
+
+          const SizedBox(height: 12),
+
+          if (grouped.isEmpty)
+            const Text('No categories to show yet.')
+          else
+            ...grouped.entries.map(
+              (entry) => _categoryCard(
+                context,
+                entry.key,
+                entry.value,
+              ),
+            ),
+
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Examination Information
+  // ---------------------------------------------------------------------------
+
   Widget _examinationInfoCard() {
     return Card(
       elevation: 2,
@@ -100,7 +920,11 @@ class DashboardView extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: Colors.blueGrey),
+          Icon(
+            icon,
+            size: 20,
+            color: Colors.blueGrey,
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -128,706 +952,10 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  // Sample recent requests based on user role.
-  List<Map<String, String>> getRecentRequests() {
-    switch (role) {
-      case 'Chief Invigilator':
-        return [
-          {
-            'seat': 'A01',
-            'category': 'Question Clarification',
-            'description':
-                'Student needs clarification about Question 2.',
-            'assigned': 'Dr. Ahmad (Invigilator)',
-            'status': 'Pending',
-          },
-          {
-            'seat': 'B03',
-            'category': 'Incorrect Examination Question',
-            'description': 'Possible error found in Question 5.',
-            'assigned': 'Dr. Siti (Invigilator)',
-            'status': 'Escalated',
-          },
-          {
-            'seat': 'C02',
-            'category': 'Missing Examination Paper',
-            'description':
-                'Page 3 is missing from the examination paper.',
-            'assigned': 'Mr. Lim (Invigilator)',
-            'status': 'In Progress',
-          },
-          {
-            'seat': 'A08',
-            'category': 'Additional Answer Booklet',
-            'description':
-                'Student requested an additional answer booklet.',
-            'assigned': 'Assistant Invigilator',
-            'status': 'Resolved',
-          },
-        ];
+  // ---------------------------------------------------------------------------
+  // Summary Card
+  // ---------------------------------------------------------------------------
 
-      case 'Invigilator':
-        return [
-          {
-            'seat': 'A01',
-            'category': 'Question Clarification',
-            'description':
-                'Student needs clarification about Question 2.',
-            'assigned': 'Me',
-            'status': 'Pending',
-          },
-          {
-            'seat': 'B03',
-            'category': 'Incorrect Examination Question',
-            'description': 'Possible error found in Question 5.',
-            'assigned': 'Me',
-            'status': 'In Progress',
-          },
-          {
-            'seat': 'C02',
-            'category': 'Missing Examination Paper',
-            'description':
-                'Page 3 is missing from the examination paper.',
-            'assigned': 'Me',
-            'status': 'Resolved',
-          },
-        ];
-
-      case 'Assistant Invigilator':
-        return [
-          {
-            'seat': 'A01',
-            'category': 'Question Clarification',
-            'description':
-                'Student needs clarification about Question 2.',
-            'assigned': 'Dr. Ahmad (Invigilator)',
-            'status': 'Pending',
-          },
-          {
-            'seat': 'B03',
-            'category': 'Missing Examination Paper',
-            'description':
-                'Student reported a missing examination page.',
-            'assigned': 'Dr. Siti (Invigilator)',
-            'status': 'In Progress',
-          },
-          {
-            'seat': 'C02',
-            'category': 'Additional Answer Booklet',
-            'description': 'Additional answer booklet provided.',
-            'assigned': 'Me',
-            'status': 'Resolved',
-          },
-          {
-            'seat': 'D04',
-            'category': 'Washroom Assistance',
-            'description': 'Student requested washroom assistance.',
-            'assigned': 'Me',
-            'status': 'Resolved',
-          },
-        ];
-
-      default:
-        return [];
-    }
-  }
-
-  // Sample category data for demonstration.
-  // Replace with Firestore data in Sprint 2.
-  List<DashboardCategory> getCategories() {
-    switch (role) {
-      case 'Chief Invigilator':
-        return const [
-          DashboardCategory(
-            name: 'Question Clarification',
-            total: 8,
-            pending: 3,
-            resolved: 5,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'A01',
-                status: 'Pending',
-                description:
-                    'Student requires clarification about Question 2.',
-              ),
-              DashboardRequest(
-                seatNumber: 'A05',
-                status: 'Resolved',
-                description:
-                    'Student requested clarification about Question 4.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Incorrect Examination Question',
-            total: 4,
-            pending: 2,
-            resolved: 2,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'B03',
-                status: 'Pending',
-                description:
-                    'Student reported a possible error in Question 5.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Missing Examination Paper',
-            total: 6,
-            pending: 1,
-            resolved: 5,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'C02',
-                status: 'Pending',
-                description:
-                    'Student reported a missing examination page.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Additional Answer Booklet',
-            total: 10,
-            pending: 2,
-            resolved: 8,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'A08',
-                status: 'Resolved',
-                description:
-                    'Student requested an additional answer booklet.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Other Assistance',
-            total: 7,
-            pending: 2,
-            resolved: 5,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'D04',
-                status: 'Pending',
-                description:
-                    'Student requested other examination assistance.',
-              ),
-            ],
-          ),
-        ];
-
-      case 'Invigilator':
-        return const [
-          DashboardCategory(
-            name: 'Question Clarification',
-            total: 5,
-            pending: 2,
-            resolved: 3,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'A01',
-                status: 'Pending',
-                description:
-                    'Student requires clarification about Question 2.',
-              ),
-              DashboardRequest(
-                seatNumber: 'A05',
-                status: 'Resolved',
-                description:
-                    'Student requested clarification about Question 4.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Incorrect Examination Question',
-            total: 3,
-            pending: 1,
-            resolved: 2,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'B03',
-                status: 'Pending',
-                description:
-                    'Student reported a possible error in Question 5.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Missing Examination Paper',
-            total: 2,
-            pending: 1,
-            resolved: 1,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'C02',
-                status: 'Pending',
-                description:
-                    'Student reported a missing examination page.',
-              ),
-            ],
-          ),
-        ];
-
-      case 'Assistant Invigilator':
-        return const [
-          DashboardCategory(
-            name: 'Question Clarification',
-            total: 4,
-            pending: 2,
-            resolved: 2,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'A01',
-                status: 'Pending',
-                description:
-                    'Student requires clarification about Question 2.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Missing Examination Paper',
-            total: 3,
-            pending: 1,
-            resolved: 2,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'C02',
-                status: 'Pending',
-                description:
-                    'Student reported a missing examination page.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Additional Answer Booklet',
-            total: 5,
-            pending: 0,
-            resolved: 5,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'A08',
-                status: 'Resolved',
-                description:
-                    'Additional answer booklet provided to student.',
-              ),
-            ],
-          ),
-          DashboardCategory(
-            name: 'Other Assistance',
-            total: 3,
-            pending: 1,
-            resolved: 2,
-            requests: [
-              DashboardRequest(
-                seatNumber: 'D04',
-                status: 'Pending',
-                description:
-                    'Student requested other examination assistance.',
-              ),
-            ],
-          ),
-        ];
-
-      default:
-        return [];
-    }
-  }
-
-  // Calculate request statistics.
-  int getTotal(List<DashboardCategory> categories) {
-    return categories.fold(0, (sum, item) => sum + item.total);
-  }
-
-  int getPending(List<DashboardCategory> categories) {
-    return categories.fold(0, (sum, item) => sum + item.pending);
-  }
-
-  int getResolved(List<DashboardCategory> categories) {
-    return categories.fold(0, (sum, item) => sum + item.resolved);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final categories = getCategories();
-
-    final isChief = role == 'Chief Invigilator';
-    final isAssistant = role == 'Assistant Invigilator';
-
-    final total = getTotal(categories);
-    final pending = getPending(categories);
-    final resolved = getResolved(categories);
-    final recentRequests = getRecentRequests();
-
-    // Sample escalated count for Chief Invigilator.
-    final escalated = isChief ? 3 : 0;
-
-    if (categories.isEmpty) {
-      return const Scaffold(
-        body: Center(
-          child: Text('Account role not assigned.'),
-        ),
-      );
-    }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('ExamAssist'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Logout',
-            onPressed: () async {
-              await context.read<AuthViewModel>().logout();
-            },
-          ),
-        ],
-      ),
-      drawer: Drawer(
-        child: ListView(
-          children: [
-            DrawerHeader(
-              decoration: const BoxDecoration(
-                color: Colors.blue,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.school,
-                    size: 40,
-                    color: Colors.white,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    role,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                    ),
-                  ),
-                  const Text(
-                    'ExamAssist',
-                    style: TextStyle(color: Colors.white70),
-                  ),
-                ],
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.dashboard),
-              title: const Text('Dashboard'),
-              onTap: () => Navigator.pop(context),
-            ),
-            ListTile(
-              leading: const Icon(Icons.person),
-              title: const Text('My Profile'),
-              onTap: () {
-                Navigator.pop(context);
-
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ChangeNotifierProvider(
-                      create: (_) => ProfileViewModel(),
-                      child: const ProfileView(),
-                    ),
-                  ),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('Logout'),
-              onTap: () async {
-                Navigator.pop(context);
-                await context.read<AuthViewModel>().logout();
-              },
-            ),
-          ],
-        ),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Welcome!',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              role,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.blue,
-                  ),
-            ),
-            const SizedBox(height: 20),
-
-            // Current examination information.
-            _examinationInfoCard(),
-
-            const SizedBox(height: 24),
-
-            // Dashboard heading.
-            Text(
-              isChief
-                  ? 'Examination Overview'
-                  : isAssistant
-                      ? 'My Submitted Requests'
-                      : 'My Assigned Requests',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-
-            // Summary cards.
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 1.2,
-              children: [
-                _summaryCard(
-                  'Total Requests',
-                  total,
-                  Icons.assignment,
-                  Colors.blue,
-                ),
-                _summaryCard(
-                  'Pending',
-                  pending,
-                  Icons.pending_actions,
-                  Colors.orange,
-                ),
-                _summaryCard(
-                  'Resolved',
-                  resolved,
-                  Icons.check_circle,
-                  Colors.green,
-                ),
-                if (isChief)
-                  _summaryCard(
-                    'Escalated',
-                    escalated,
-                    Icons.warning,
-                    Colors.red,
-                  )
-                else
-                  _summaryCard(
-                    'Categories',
-                    categories.length,
-                    Icons.category,
-                    Colors.purple,
-                  ),
-              ],
-            ),
-
-            // Create Request button - Assistant Invigilator only.
-            if (isAssistant) ...[
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    _showCreateRequestDialog(context);
-                  },
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create Request'),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    backgroundColor: Colors.blue,
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-
-            const SizedBox(height: 28),
-
-            // Recent Requests.
-            Text(
-              'Recent Requests',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Latest student assistance requests and their current status.',
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-
-            ...recentRequests.map((request) {
-              final status = request['status']!;
-
-              Color statusColor;
-
-              switch (status) {
-                case 'Resolved':
-                  statusColor = Colors.green;
-                  break;
-                case 'Escalated':
-                  statusColor = Colors.red;
-                  break;
-                case 'In Progress':
-                  statusColor = Colors.blue;
-                  break;
-                default:
-                  statusColor = Colors.orange;
-              }
-
-              return Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              request['category']!,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusColor.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              status,
-                              style: TextStyle(
-                                color: statusColor,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Text('Seat Number: ${request['seat']}'),
-                      const SizedBox(height: 5),
-                      Text(request['description']!),
-                      const SizedBox(height: 12),
-
-                      // Assigned staff
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.person_outline,
-                            size: 17,
-                            color: Colors.grey,
-                          ),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              'Assigned to: ${request['assigned']}',
-                              style: const TextStyle(
-                                color: Colors.grey,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      // Respond button
-                      if (!isChief &&
-                          !isAssistant &&
-                          request['status'] != 'Resolved') ...[
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () {
-                              _showRespondDialog(context, request);
-                            },
-                            icon: const Icon(Icons.reply),
-                            label: const Text('Respond to Request'),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }),
-
-            const SizedBox(height: 24),
-
-            // Request Categories.
-            Text(
-              'Request Categories',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Select a category to view its request details.',
-              style: TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-
-            // Category list.
-            ...categories.map(
-              (category) => Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                child: ListTile(
-                  contentPadding: const EdgeInsets.all(12),
-                  leading: CircleAvatar(
-                    backgroundColor: Colors.blue.shade50,
-                    child: const Icon(
-                      Icons.assignment_outlined,
-                      color: Colors.blue,
-                    ),
-                  ),
-                  title: Text(
-                    category.name,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  subtitle: Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Total: ${category.total}'),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Pending: ${category.pending}  |  '
-                          'Resolved: ${category.resolved}',
-                        ),
-                      ],
-                    ),
-                  ),
-                  trailing: const Icon(
-                    Icons.arrow_forward_ios,
-                    size: 16,
-                  ),
-                  onTap: () {
-                    _showCategoryDetails(context, category);
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // Summary card widget.
   Widget _summaryCard(
     String title,
     int value,
@@ -872,229 +1000,371 @@ class DashboardView extends StatelessWidget {
     );
   }
 
-  
-  // Create request dialog.
-  void _showCreateRequestDialog(BuildContext context) {
-    final seatController = TextEditingController();
-    final descriptionController = TextEditingController();
+  // ---------------------------------------------------------------------------
+  // Request Card
+  // ---------------------------------------------------------------------------
 
-    String selectedCategory = 'Question Clarification';
+  Widget _requestCard(
+    BuildContext context,
+    RequestModel request,
+  ) {
+    final statusColor = _statusColor(request.status);
 
-    final requestCategories = [
-      'Question Clarification',
-      'Incorrect Examination Question',
-      'Missing Examination Paper',
-      'Additional Answer Booklet',
-      'Washroom Assistance',
-      'Other Assistance',
-    ];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    request.category,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    request.status,
+                    style: TextStyle(
+                      color: statusColor,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ],
+            ),
 
+            const SizedBox(height: 10),
+
+            Text('Seat Number: ${request.seatNumber}'),
+
+            const SizedBox(height: 5),
+
+            Text(request.description),
+
+            if (request.response.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                'Response: ${request.response}',
+                style: const TextStyle(
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 12),
+
+            Row(
+              children: [
+                const Icon(
+                  Icons.person_outline,
+                  size: 17,
+                  color: Colors.grey,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    'Assigned to: ${request.assignedToName ?? 'Handled by Assistant Invigilator'}',
+                    style: const TextStyle(
+                      color: Colors.grey,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            // Assistant Invigilator can edit and archive.
+            if (_isAssistant) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showRequestFormDialog(
+                        context,
+                        existing: request,
+                      ),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _confirmArchive(
+                        context,
+                        request,
+                      ),
+                      icon: const Icon(Icons.archive_outlined),
+                      label: const Text('Archive'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+
+            // Invigilator can respond to assigned requests.
+            if (_isInvigilator &&
+                request.assignedTo ==
+                    FirebaseAuth.instance.currentUser?.uid &&
+                request.status != 'Resolved') ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showRespondDialog(
+                    context,
+                    request,
+                  ),
+                  icon: const Icon(Icons.reply),
+                  label: const Text('Respond to Request'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Category Card
+  // ---------------------------------------------------------------------------
+
+  Widget _categoryCard(
+    BuildContext context,
+    String name,
+    List<RequestModel> items,
+  ) {
+    final pending =
+        items.where((r) => r.status != 'Resolved').length;
+
+    final resolved =
+        items.where((r) => r.status == 'Resolved').length;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ListTile(
+        contentPadding: const EdgeInsets.all(12),
+        leading: CircleAvatar(
+          backgroundColor: Colors.blue.shade50,
+          child: const Icon(
+            Icons.assignment_outlined,
+            color: Colors.blue,
+          ),
+        ),
+        title: Text(
+          name,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Total: ${items.length}'),
+              const SizedBox(height: 4),
+              Text('Pending: $pending  |  Resolved: $resolved'),
+            ],
+          ),
+        ),
+        trailing: const Icon(
+          Icons.arrow_forward_ios,
+          size: 16,
+        ),
+        onTap: () => _showCategoryDetails(
+          context,
+          name,
+          items,
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Request Form Dialog
+  // ---------------------------------------------------------------------------
+
+  void _showRequestFormDialog(
+    BuildContext context, {
+    RequestModel? existing,
+  }) {
     showDialog(
       context: context,
       builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (dialogContext, setDialogState) {
-            return AlertDialog(
-              title: const Text('Create Student Request'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Student Seat Number'),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: seatController,
-                      decoration: const InputDecoration(
-                        hintText: 'e.g. A01',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text('Request Category'),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedCategory,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                      ),
-                      items: requestCategories.map((category) {
-                        return DropdownMenuItem<String>(
-                          value: category,
-                          child: Text(
-                            category,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          setDialogState(() {
-                            selectedCategory = value;
-                          });
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    const Text('Description'),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: descriptionController,
-                      maxLines: 3,
-                      decoration: const InputDecoration(
-                        hintText: 'Describe the student request...',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialogContext);
-                  },
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: () {
-                    if (seatController.text.trim().isEmpty ||
-                        descriptionController.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            seatController.text.trim().isEmpty
-                                ? 'Please enter the seat number.'
-                                : 'Please enter the request description.',
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-
-                    Navigator.pop(dialogContext);
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Request form completed. Firestore saving will be implemented in Sprint 2.',
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('Submit'),
-                ),
-              ],
-            );
-          },
+        return RequestFormDialog(
+          existing: existing,
+          examId: kExamId,
         );
       },
-    ).then((_) {
-      seatController.dispose();
-      descriptionController.dispose();
-    });
+    );
   }
 
+  // ---------------------------------------------------------------------------
+  // Archive Dialog
+  // ---------------------------------------------------------------------------
 
-  // Respond to request dialog.
-  void _showRespondDialog(
+  void _confirmArchive(
     BuildContext context,
-    Map<String, String> request,
+    RequestModel request,
   ) {
-    final responseController = TextEditingController();
+    final requestViewModel = context.read<RequestViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
 
     showDialog(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Respond to Request'),
+          title: const Text('Archive Request'),
+          content: Text(
+            'Archive the request for seat ${request.seatNumber}? '
+            'It will be removed from the active list but kept in the records.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final success =
+                    await requestViewModel.archiveRequest(request.id);
+
+                if (!dialogContext.mounted) return;
+
+                Navigator.pop(dialogContext);
+
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      success
+                          ? 'Request archived.'
+                          : requestViewModel.errorMessage ??
+                              'Failed to archive request.',
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Archive'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Respond Dialog
+  // ---------------------------------------------------------------------------
+
+  void _showRespondDialog(
+    BuildContext context,
+    RequestModel request,
+  ) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return RespondDialog(request: request);
+      },
+    );
+  }
+
+
+  void _showRequestDetails(
+    BuildContext context,
+    RequestModel request,
+  ) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Request Details'),
           content: SingleChildScrollView(
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  request['category']!,
+                  request.category,
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
+                    fontSize: 16,
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text('Seat Number: ${request['seat']}'),
-                const SizedBox(height: 8),
-                Text(request['description']!),
-                const SizedBox(height: 16),
-                const Text('Response / Instructions'),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: responseController,
-                  maxLines: 4,
-                  decoration: const InputDecoration(
-                    hintText: 'Enter your response...',
-                    border: OutlineInputBorder(),
-                  ),
+                const SizedBox(height: 12),
+                Text('Request ID: ${request.id}'),
+                Text('Hall: ${request.hall}'),
+                Text('Seat: ${request.seatNumber}'),
+                Text('Status: ${request.status}'),
+                const SizedBox(height: 12),
+                const Text(
+                  'Description',
+                  style: TextStyle(fontWeight: FontWeight.bold),
                 ),
+                const SizedBox(height: 5),
+                Text(request.description),
+                if (request.response.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Response',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(request.response),
+                ],
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (responseController.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Please enter a response.'),
-                    ),
-                  );
-                  return;
-                }
-
-                Navigator.pop(dialogContext);
-
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Response submitted. Firestore updating will be implemented in Sprint 2.',
-                    ),
-                  ),
-                );
-              },
-              child: const Text('Submit Response'),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
             ),
           ],
         );
       },
-    ).then((_) {
-      responseController.dispose();
-    });
+    );
   }
 
-  // Display request details when a category is selected.
+  // ---------------------------------------------------------------------------
+  // Category Details Dialog
+  // ---------------------------------------------------------------------------
+
   void _showCategoryDetails(
     BuildContext context,
-    DashboardCategory category,
+    String name,
+    List<RequestModel> items,
   ) {
     showDialog(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: Text(category.name),
+          title: Text(name),
           content: SizedBox(
             width: double.maxFinite,
-            child: category.requests.isEmpty
+            child: items.isEmpty
                 ? const Text('No requests available.')
                 : ListView(
                     shrinkWrap: true,
-                    children: category.requests.map((request) {
-                      final isResolved = request.status == 'Resolved';
-
+                    children: items.map((request) {
                       return Card(
                         child: ListTile(
                           title: Text(
@@ -1112,9 +1382,7 @@ class DashboardView extends StatelessWidget {
                               Text(
                                 request.status,
                                 style: TextStyle(
-                                  color: isResolved
-                                      ? Colors.green
-                                      : Colors.orange,
+                                  color: _statusColor(request.status),
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -1133,6 +1401,369 @@ class DashboardView extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+// =============================================================================
+// REQUEST FORM DIALOG
+// =============================================================================
+
+class RequestFormDialog extends StatefulWidget {
+  final RequestModel? existing;
+  final String examId;
+
+  const RequestFormDialog({
+    super.key,
+    this.existing,
+    required this.examId,
+  });
+
+  @override
+  State<RequestFormDialog> createState() =>
+      _RequestFormDialogState();
+}
+
+class _RequestFormDialogState extends State<RequestFormDialog> {
+  late final TextEditingController seatController;
+  late final TextEditingController descriptionController;
+
+  late String selectedCategory;
+
+  bool isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    seatController = TextEditingController(
+      text: widget.existing?.seatNumber ?? '',
+    );
+
+    descriptionController = TextEditingController(
+      text: widget.existing?.description ?? '',
+    );
+
+    selectedCategory =
+        widget.existing?.category ?? kCategories.first;
+
+    if (!kCategories.contains(selectedCategory)) {
+      selectedCategory = kCategories.first;
+    }
+  }
+
+  @override
+  void dispose() {
+    seatController.dispose();
+    descriptionController.dispose();
+    super.dispose();
+  }
+
+  
+  Future<void> _submit() async {
+    final seat = seatController.text.trim();
+    final description = descriptionController.text.trim();
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    if (seat.isEmpty || description.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Please enter both seat number and description.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      isSubmitting = true;
+    });
+
+    final requestViewModel = context.read<RequestViewModel>();
+    final isEditing = widget.existing != null;
+
+    bool success = false;
+    RequestModel? createdRequest;
+
+    if (isEditing) {
+      // Existing request: update it normally.
+      success = await requestViewModel.updateRequest(
+        widget.existing!.id,
+        {
+          'category': selectedCategory,
+          'seatNumber': seat,
+          'description': description,
+        },
+      );
+    } else {
+      // New request: retrieve the complete created request.
+      createdRequest = await requestViewModel.createRequest(
+        examId: widget.examId,
+        category: selectedCategory,
+        seatNumber: seat,
+        description: description,
+      );
+
+      success = createdRequest != null;
+    }
+
+    if (!mounted) return;
+
+    final errorMessage = requestViewModel.errorMessage;
+
+    // Close the Create/Edit Request dialog.
+    navigator.pop();
+
+    // Automatically open Staff Assignment page only when
+    // Question Clarification has been successfully assigned.
+    if (success &&
+        createdRequest != null &&
+        createdRequest.category == 'Question Clarification' &&
+        createdRequest.assignedTo != null &&
+        createdRequest.assignedTo!.isNotEmpty) {
+      navigator.push(
+        MaterialPageRoute(
+          builder: (_) => StaffAssignmentPage(
+            request: createdRequest!,
+          ),
+        ),
+      );
+
+      return;
+    }
+
+    // Normal success/error message for other situations.
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? (isEditing
+                  ? 'Request updated.'
+                  : 'Request created successfully.')
+              : errorMessage ?? 'Failed to save request.',
+        ),
+      ),
+    );
+  }
+
+
+  @override
+  Widget build(BuildContext context) {
+    final isEditing = widget.existing != null;
+
+    return AlertDialog(
+      title: Text(
+        isEditing ? 'Edit Request' : 'Create Request',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Category'),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: selectedCategory,
+              items: kCategories.map((category) {
+                return DropdownMenuItem(
+                  value: category,
+                  child: Text(category),
+                );
+              }).toList(),
+              onChanged: isSubmitting
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        setState(() {
+                          selectedCategory = value;
+                        });
+                      }
+                    },
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: seatController,
+              enabled: !isSubmitting,
+              decoration: const InputDecoration(
+                labelText: 'Seat Number',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: descriptionController,
+              enabled: !isSubmitting,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Description',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: isSubmitting
+              ? null
+              : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: isSubmitting ? null : _submit,
+          child: isSubmitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                  ),
+                )
+              : Text(isEditing ? 'Save' : 'Submit'),
+        ),
+      ],
+    );
+  }
+}
+
+// =============================================================================
+// RESPOND DIALOG
+// =============================================================================
+
+class RespondDialog extends StatefulWidget {
+  final RequestModel request;
+
+  const RespondDialog({
+    super.key,
+    required this.request,
+  });
+
+  @override
+  State<RespondDialog> createState() => _RespondDialogState();
+}
+
+class _RespondDialogState extends State<RespondDialog> {
+  late final TextEditingController responseController;
+
+  bool isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    responseController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    responseController.dispose();
+    super.dispose();
+  }
+
+  Future<void> submitResponse() async {
+    final text = responseController.text.trim();
+
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    if (text.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Please enter a response.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      isSubmitting = true;
+    });
+
+    final requestViewModel = context.read<RequestViewModel>();
+
+    final success = await requestViewModel.respondToRequest(
+      widget.request.id,
+      text,
+    );
+
+    if (!mounted) return;
+
+    final errorMessage = requestViewModel.errorMessage;
+
+    navigator.pop();
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? 'Response submitted.'
+              : errorMessage ?? 'Failed to submit response.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final request = widget.request;
+
+    return AlertDialog(
+      title: const Text('Respond to Request'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              request.category,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text('Seat Number: ${request.seatNumber}'),
+            const SizedBox(height: 8),
+            Text(request.description),
+            const SizedBox(height: 16),
+            const Text('Response / Instructions'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: responseController,
+              enabled: !isSubmitting,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                hintText: 'Enter your response...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: isSubmitting
+              ? null
+              : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: isSubmitting ? null : submitResponse,
+          child: isSubmitting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                  ),
+                )
+              : const Text('Submit Response'),
+        ),
+      ],
     );
   }
 }
