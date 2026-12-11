@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/request_model.dart';
+import '../../models/chat_model.dart';
+import '../../viewmodels/chat_viewmodel.dart';
+import '../chat/chat_detail_view.dart';
 import '../../utils/request_status.dart';
 import '../../viewmodels/request_viewmodel.dart';
 import '../dashboards/dashboard_view.dart';
@@ -12,8 +15,8 @@ import 'update_status_sheet.dart';
 
 const Color _navy = Color(0xFF2B5278);
 
-/// Live request details page.
-/// Listens to Firestore so changes made by other staff appear automatically.
+/// Live request details. The page listens to the request document,
+/// so status changes made by other staff appear without refreshing.
 class RequestDetailsPage extends StatelessWidget {
   final RequestModel request;
   final String role;
@@ -30,13 +33,6 @@ class RequestDetailsPage extends StatelessWidget {
       stream: context.read<RequestViewModel>().watchRequest(request.id),
       initialData: request,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Scaffold(
-            appBar: AppBar(title: const Text('Request Details')),
-            body: const Center(child: Text('Unable to load request details.')),
-          );
-        }
-
         final req = snapshot.data;
 
         if (req == null) {
@@ -70,9 +66,7 @@ class RequestDetailsPage extends StatelessWidget {
   String _raisedText(RequestModel req) {
     final createdAt = req.createdAt?.toDate();
 
-    if (createdAt == null) {
-      return 'Submission time unavailable';
-    }
+    if (createdAt == null) return 'Submission time unavailable';
 
     final time = TimeOfDay.fromDateTime(createdAt);
     final hour = time.hourOfPeriod == 0 ? 12 : time.hourOfPeriod;
@@ -223,12 +217,11 @@ class RequestDetailsPage extends StatelessWidget {
 
           const SizedBox(height: 12),
 
-          // Current status.
           StatusChip(status: status),
 
           const SizedBox(height: 18),
 
-          // Examination location.
+          // Location card.
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -271,10 +264,8 @@ class RequestDetailsPage extends StatelessWidget {
 
           const SizedBox(height: 22),
 
-          // Request description.
           _title('Request description'),
           const SizedBox(height: 8),
-
           Text(
             req.description,
             style: const TextStyle(
@@ -344,7 +335,7 @@ class RequestDetailsPage extends StatelessWidget {
             ),
           ),
 
-          // Response / instructions.
+          // Response / note (older requests and Resolved notes).
           if (req.response.isNotEmpty) ...[
             const SizedBox(height: 22),
             _title('Response / Instructions'),
@@ -372,22 +363,59 @@ class RequestDetailsPage extends StatelessWidget {
 
           const SizedBox(height: 20),
 
-          // Role-based actions.
+          // Buttons depend on the role and the status.
           ..._actions(context, req),
 
           const SizedBox(height: 12),
 
-          // Request Chat placeholder.
-          _button('Open Request Chat', () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Request chat has not been connected yet.'),
-              ),
-            );
-          }, color: const Color(0xFF424242)),
+          _button(
+            'Open Request Chat',
+            () => _openRequestChat(context, req),
+            color: const Color(0xFF424242),
+          ),
         ],
       ),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Request Chat
+  // ---------------------------------------------------------------------------
+
+  Future<void> _openRequestChat(BuildContext context, RequestModel req) async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      final chatId = await context
+          .read<ChatViewModel>()
+          .createOrUpdateRequestChat(request: req);
+
+      final chatDoc = await FirebaseFirestore.instance
+          .collection('chat')
+          .doc(chatId)
+          .get();
+
+      if (!context.mounted) return;
+
+      if (!chatDoc.exists) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Unable to open this request chat.')),
+        );
+        return;
+      }
+
+      final chat = ChatModel.fromDoc(chatDoc);
+
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ChatDetailView(chat: chat)),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Failed to open request chat: $error')),
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -398,14 +426,11 @@ class RequestDetailsPage extends StatelessWidget {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final isAssistant = role == 'Assistant Invigilator';
     final isCreator = req.createdBy == uid;
-
-    // Chief Invigilator is view-only.
-    final canHandle =
-        role != 'Chief Invigilator' && RequestRules.canHandle(req, role);
+    final canHandle = RequestRules.canHandle(req, role);
 
     final widgets = <Widget>[];
 
-    // Acknowledge or update status.
+    // Acknowledge (Pending) or Update Status (Acknowledged / In Progress).
     if (canHandle && req.status == RequestStatus.pending) {
       widgets.add(
         _button('Acknowledge Request', () => _acknowledge(context, req)),
@@ -418,9 +443,7 @@ class RequestDetailsPage extends StatelessWidget {
 
     // Edit: only the creator, only while Pending.
     if (isAssistant && isCreator && req.status == RequestStatus.pending) {
-      if (widgets.isNotEmpty) {
-        widgets.add(const SizedBox(height: 10));
-      }
+      if (widgets.isNotEmpty) widgets.add(const SizedBox(height: 10));
 
       widgets.add(
         _button('Edit Request', () {
@@ -440,7 +463,7 @@ class RequestDetailsPage extends StatelessWidget {
       );
     }
 
-    // View-only note.
+    // View-only note for an Assistant who cannot update this request.
     if (widgets.isEmpty &&
         isAssistant &&
         req.status != RequestStatus.resolved) {
@@ -465,21 +488,16 @@ class RequestDetailsPage extends StatelessWidget {
     return widgets;
   }
 
-  // ---------------------------------------------------------------------------
-  // Acknowledge request
-  // ---------------------------------------------------------------------------
-
   Future<void> _acknowledge(BuildContext context, RequestModel req) async {
     final viewModel = context.read<RequestViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
 
     final success = await viewModel.updateStatus(
       req.id,
       RequestStatus.acknowledged,
     );
 
-    if (!context.mounted) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: Text(
           success
@@ -490,11 +508,11 @@ class RequestDetailsPage extends StatelessWidget {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Archive request
-  // ---------------------------------------------------------------------------
-
   Future<void> _confirmArchive(BuildContext context, RequestModel req) async {
+    final viewModel = context.read<RequestViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -507,17 +525,13 @@ class RequestDetailsPage extends StatelessWidget {
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext, false);
-            },
+            onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            onPressed: () {
-              Navigator.pop(dialogContext, true);
-            },
+            onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
+              backgroundColor: Colors.red.shade700,
               foregroundColor: Colors.white,
             ),
             child: const Text('Archive'),
@@ -526,19 +540,13 @@ class RequestDetailsPage extends StatelessWidget {
       ),
     );
 
-    if (!context.mounted || confirmed != true) return;
-
-    final viewModel = context.read<RequestViewModel>();
+    if (confirmed != true) return;
 
     final success = await viewModel.archiveRequest(req.id);
 
-    if (!context.mounted) return;
+    if (success) navigator.pop();
 
-    if (success) {
-      Navigator.pop(context);
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         content: Text(
           success

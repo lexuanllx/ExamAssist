@@ -12,6 +12,7 @@ import '../profile/profile_view.dart';
 import '../requests/request_details_page.dart';
 import '../requests/staff_assignment_page.dart';
 import '../../utils/request_status.dart';
+import '../chat/chat_list_view.dart';
 
 const String kExamId = 'exam001';
 
@@ -661,9 +662,9 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  //Chat Tab
+  // Chat Tab
   Widget _buildChatTab() {
-    return const Center(child: Text('Chat feature coming soon'));
+    return const ChatListView();
   }
 
   // ---------------------------------------------------------------------------
