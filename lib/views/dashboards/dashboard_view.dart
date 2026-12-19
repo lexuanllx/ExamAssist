@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../requests/request_details_page.dart';
 import '../requests/staff_assignment_page.dart';
 import '../../utils/request_status.dart';
 import '../chat/chat_list_view.dart';
+import '../requests/request_quick_actions.dart';
 
 const String kExamId = 'exam001';
 
@@ -40,6 +42,13 @@ class _DashboardViewState extends State<DashboardView> {
   String searchText = '';
   String selectedCategory = 'All Category';
   String selectedStatus = 'All';
+
+  // Sprint 3: swipe between tabs, search box text, landscape selection.
+  final PageController _pageController = PageController();
+  final TextEditingController _searchController = TextEditingController();
+
+  // Request shown in the details pane (landscape only).
+  RequestModel? _selectedRequest;
 
   final List<String> statusFilters = [
     'All',
@@ -115,6 +124,8 @@ class _DashboardViewState extends State<DashboardView> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _pageController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -125,6 +136,35 @@ class _DashboardViewState extends State<DashboardView> {
         body: Center(child: Text('Account role not assigned.')),
       );
     }
+
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+
+    // Sprint 3: swipe left or right to move between the four tabs.
+    // Mouse dragging is allowed too, so it can be tested in Chrome.
+    final pages = ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(
+        dragDevices: {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.mouse,
+          PointerDeviceKind.trackpad,
+        },
+      ),
+      child: PageView(
+        controller: _pageController,
+        onPageChanged: (index) {
+          if (index != selectedIndex) {
+            setState(() => selectedIndex = index);
+          }
+        },
+        children: [
+          _KeepAlive(child: _buildHomeTab(landscape)),
+          _KeepAlive(child: _buildRequestsTab(landscape)),
+          _KeepAlive(child: _buildChatTab()),
+          _KeepAlive(child: _buildProfileTab()),
+        ],
+      ),
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -140,47 +180,161 @@ class _DashboardViewState extends State<DashboardView> {
         ],
       ),
 
-      // Three main pages.
-      body: IndexedStack(
-        index: selectedIndex,
+      // Landscape: navigation rail on the left. Portrait: footer bar below.
+      body: Row(
         children: [
-          _buildHomeTab(),
-          _buildRequestsTab(),
-          _buildChatTab(),
-          _buildProfileTab(),
+          if (landscape) ...[_buildRail(), const VerticalDivider(width: 1)],
+          Expanded(key: const ValueKey('dashboard-pages'), child: pages),
         ],
       ),
 
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: (index) {
-          setState(() {
-            selectedIndex = index;
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
+      bottomNavigationBar: landscape
+          ? null
+          : NavigationBar(
+              selectedIndex: selectedIndex,
+              onDestinationSelected: _goToTab,
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined),
+                  selectedIcon: Icon(Icons.home),
+                  label: 'Home',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.assignment_outlined),
+                  selectedIcon: Icon(Icons.assignment),
+                  label: 'Requests',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline),
+                  selectedIcon: Icon(Icons.chat_bubble),
+                  label: 'Chat',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  selectedIcon: Icon(Icons.person),
+                  label: 'Profile',
+                ),
+              ],
+            ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sprint 3: tabs, landscape layout and request gestures
+  // ---------------------------------------------------------------------------
+
+  // Footer bar / rail tap: move the PageView to that tab.
+  void _goToTab(int index) {
+    setState(() => selectedIndex = index);
+
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeInOut,
+      );
+    }
+  }
+
+  // Landscape navigation rail (replaces the footer bar).
+  Widget _buildRail() {
+    return NavigationRail(
+      selectedIndex: selectedIndex,
+      onDestinationSelected: _goToTab,
+      labelType: NavigationRailLabelType.selected,
+      destinations: const [
+        NavigationRailDestination(
+          icon: Icon(Icons.home_outlined),
+          selectedIcon: Icon(Icons.home),
+          label: Text('Home'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.assignment_outlined),
+          selectedIcon: Icon(Icons.assignment),
+          label: Text('Requests'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.chat_bubble_outline),
+          selectedIcon: Icon(Icons.chat_bubble),
+          label: Text('Chat'),
+        ),
+        NavigationRailDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
+          label: Text('Profile'),
+        ),
+      ],
+    );
+  }
+
+  // Landscape: request list on the left, request details on the right.
+  Widget _twoPane({required Widget list}) {
+    return Row(
+      children: [
+        Expanded(flex: 5, child: list),
+        const VerticalDivider(width: 1),
+        Expanded(flex: 4, child: _detailsPane()),
+      ],
+    );
+  }
+
+  Widget _detailsPane() {
+    final request = _selectedRequest;
+
+    if (request == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.touch_app_outlined, size: 48, color: Colors.grey),
+              SizedBox(height: 12),
+              Text(
+                'Select a request to see its details.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.assignment_outlined),
-            selectedIcon: Icon(Icons.assignment),
-            label: 'Requests',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            selectedIcon: Icon(Icons.chat_bubble),
-            label: 'Chat',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Profile',
-          ),
-        ],
+        ),
+      );
+    }
+
+    return RequestDetailsPage(
+      key: ValueKey(request.id),
+      request: request,
+      role: widget.role,
+      embedded: true,
+      onClosed: () => setState(() => _selectedRequest = null),
+    );
+  }
+
+  // Tap on a request: portrait opens the page, landscape fills the pane.
+  void _openRequest(BuildContext context, RequestModel request) {
+    final landscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+
+    if (landscape) {
+      setState(() => _selectedRequest = request);
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RequestDetailsPage(request: request, role: widget.role),
       ),
+    );
+  }
+
+  // Long press on a request: quick action menu.
+  void _showQuickActions(BuildContext context, RequestModel request) {
+    showRequestQuickActions(
+      context,
+      request: request,
+      role: widget.role,
+      onViewDetails: () => _openRequest(context, request),
     );
   }
 
@@ -188,7 +342,7 @@ class _DashboardViewState extends State<DashboardView> {
   // Home Tab
   // ---------------------------------------------------------------------------
 
-  Widget _buildHomeTab() {
+  Widget _buildHomeTab(bool landscape) {
     final requestViewModel = context.read<RequestViewModel>();
 
     // Assistant Invigilators see their submitted requests on Home.
@@ -201,7 +355,7 @@ class _DashboardViewState extends State<DashboardView> {
       assignedToUid: _isInvigilator ? uid : null,
     );
 
-    return StreamBuilder<List<RequestModel>>(
+    final content = StreamBuilder<List<RequestModel>>(
       stream: stream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -226,16 +380,18 @@ class _DashboardViewState extends State<DashboardView> {
         return _buildContent(context, requests);
       },
     );
+
+    return landscape ? _twoPane(list: content) : content;
   }
 
   // ---------------------------------------------------------------------------
   // Requests Tab
   // ---------------------------------------------------------------------------
 
-  Widget _buildRequestsTab() {
+  Widget _buildRequestsTab(bool landscape) {
     final requestViewModel = context.read<RequestViewModel>();
 
-    return StreamBuilder<List<RequestModel>>(
+    final list = StreamBuilder<List<RequestModel>>(
       stream: requestViewModel.watchActiveRequests(examId: kExamId),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -251,21 +407,18 @@ class _DashboardViewState extends State<DashboardView> {
 
         final allRequests = snapshot.data ?? [];
 
-        // Category filtering.
-        var filtered = allRequests.where((request) {
+        // Category, status and search filtering.
+        final filtered = allRequests.where((request) {
           if (selectedCategory != 'All Category' &&
               request.category != selectedCategory) {
             return false;
           }
 
-          // Status filtering.
           if (selectedStatus != 'All' &&
               RequestRules.displayStatus(request) != selectedStatus) {
             return false;
           }
 
-          // Search filtering.
-          // Search filtering.
           final query = searchText.trim().toLowerCase();
 
           if (query.isNotEmpty) {
@@ -285,220 +438,226 @@ class _DashboardViewState extends State<DashboardView> {
           return true;
         }).toList();
 
-        return Column(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Search field.
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-                    child: TextField(
-                      decoration: InputDecoration(
-                        hintText: 'Search',
-                        prefixIcon: const Icon(Icons.search),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 10,
-                        ),
-                      ),
-                      onChanged: (value) {
-                        setState(() {
-                          searchText = value;
-                        });
-                      },
-                    ),
-                  ),
+        final searchField = TextField(
+          controller: _searchController,
+          decoration: InputDecoration(
+            hintText: 'Search',
+            prefixIcon: const Icon(Icons.search),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            contentPadding: const EdgeInsets.symmetric(vertical: 10),
+          ),
+          onChanged: (value) {
+            setState(() {
+              searchText = value;
+            });
+          },
+        );
 
-                  // Category dropdown.
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: DropdownButtonFormField<String>(
-                      initialValue: selectedCategory,
-                      decoration: InputDecoration(
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                      ),
-                      items: [
-                        const DropdownMenuItem(
-                          value: 'All Category',
-                          child: Text('All Category'),
-                        ),
-                        ...kCategories.map(
-                          (category) => DropdownMenuItem(
-                            value: category,
-                            child: Text(
-                              category,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() {
-                            selectedCategory = value;
-                          });
-                        }
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Status filter tabs.
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      children: statusFilters.map((status) {
-                        final selected = selectedStatus == status;
-
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: ChoiceChip(
-                            label: Text(status),
-                            selected: selected,
-                            showCheckmark: false,
-                            onSelected: (_) {
-                              setState(() {
-                                selectedStatus = status;
-                              });
-                            },
-                            selectedColor: Colors.blue.shade100,
-                            backgroundColor: Colors.grey.shade100,
-                            labelStyle: TextStyle(
-                              fontSize: 12,
-                              color: selected
-                                  ? Colors.blue.shade900
-                                  : Colors.black87,
-                              fontWeight: selected
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                            shape: const StadiumBorder(),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-
-                  const SizedBox(height: 18),
-
-                  // Request count.
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          selectedStatus == 'All'
-                              ? 'All Requests'
-                              : '$selectedStatus Requests',
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Text(
-                          '${filtered.length} requests',
-                          style: const TextStyle(
-                            color: Colors.grey,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Table header.
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: const [
-                        Expanded(
-                          flex: 4,
-                          child: Text(
-                            'Request ID ↑',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 1,
-                          child: Text(
-                            'Hall',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 1,
-                          child: Text(
-                            'Seat',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'Status',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const Divider(height: 12),
-
-                  // Request list.
-                  Expanded(
-                    child: filtered.isEmpty
-                        ? const Center(
-                            child: Text('No matching requests found.'),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            itemCount: filtered.length,
-                            itemBuilder: (context, index) {
-                              final request = filtered[index];
-
-                              return _requestListRow(context, request);
-                            },
-                          ),
-                  ),
-                ],
+        final categoryDropdown = DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: selectedCategory,
+          decoration: InputDecoration(
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 8,
+            ),
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: 'All Category',
+              child: Text('All Category'),
+            ),
+            ...kCategories.map(
+              (category) => DropdownMenuItem(
+                value: category,
+                child: Text(category, overflow: TextOverflow.ellipsis),
               ),
+            ),
+          ],
+          onChanged: (value) {
+            if (value != null) {
+              setState(() {
+                selectedCategory = value;
+              });
+            }
+          },
+        );
+
+        final statusChips = SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: statusFilters.map((status) {
+              final selected = selectedStatus == status;
+
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: ChoiceChip(
+                  label: Text(status),
+                  selected: selected,
+                  showCheckmark: false,
+                  onSelected: (_) {
+                    setState(() {
+                      selectedStatus = status;
+                    });
+                  },
+                  selectedColor: Colors.blue.shade100,
+                  backgroundColor: Colors.grey.shade100,
+                  labelStyle: TextStyle(
+                    fontSize: 12,
+                    color: selected ? Colors.blue.shade900 : Colors.black87,
+                    fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+                  ),
+                  shape: const StadiumBorder(),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (landscape)
+              // Landscape is short, so search and category share one row.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: Row(
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 8),
+                    Expanded(child: categoryDropdown),
+                  ],
+                ),
+              )
+            else ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+                child: searchField,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: categoryDropdown,
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            statusChips,
+
+            if (!landscape) ...[
+              const SizedBox(height: 18),
+
+              // Request count.
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      selectedStatus == 'All'
+                          ? 'All Requests'
+                          : '$selectedStatus Requests',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      '${filtered.length} requests',
+                      style: const TextStyle(color: Colors.grey, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // Table header.
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: Text(
+                        'Request ID ↑',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 1,
+                      child: Text(
+                        'Hall',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 1,
+                      child: Text(
+                        'Seat',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        'Status',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const Divider(height: 12),
+            ] else
+              const SizedBox(height: 6),
+
+            // Request list.
+            Expanded(
+              child: filtered.isEmpty
+                  ? const Center(child: Text('No matching requests found.'))
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        return _requestListRow(context, filtered[index]);
+                      },
+                    ),
             ),
           ],
         );
       },
     );
+
+    return landscape ? _twoPane(list: list) : list;
   }
 
+  // Sprint 3: a request row with swipe gestures (right = acknowledge,
+  // left = archive). Long press and tap are handled in the row itself.
   Widget _requestListRow(BuildContext context, RequestModel request) {
+    return SwipeableRequest(
+      request: request,
+      role: widget.role,
+      child: _requestListRowBody(context, request),
+    );
+  }
+
+  Widget _requestListRowBody(BuildContext context, RequestModel request) {
     final status = RequestRules.displayStatus(request);
     final statusColor = _statusColor(status);
 
@@ -528,20 +687,21 @@ class _DashboardViewState extends State<DashboardView> {
       }
     }
 
+    // Landscape: highlight the request shown in the details pane.
+    final selected =
+        MediaQuery.of(context).orientation == Orientation.landscape &&
+        _selectedRequest?.id == request.id;
+
     return InkWell(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) =>
-                RequestDetailsPage(request: request, role: widget.role),
-          ),
-        );
-      },
+      onTap: () => _openRequest(context, request),
+      onLongPress: () => _showQuickActions(context, request),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Color(0xFFE0E0E0))),
+        decoration: BoxDecoration(
+          color: selected ? Colors.blue.shade50 : null,
+          border: const Border(
+            bottom: BorderSide(color: Color(0xFFE0E0E0)),
+          ),
         ),
         child: Column(
           children: [
@@ -943,7 +1103,17 @@ class _DashboardViewState extends State<DashboardView> {
   // Request Card
   // ---------------------------------------------------------------------------
 
+  // Sprint 3: tap opens the details, long press opens the quick actions.
   Widget _requestCard(BuildContext context, RequestModel request) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openRequest(context, request),
+      onLongPress: () => _showQuickActions(context, request),
+      child: _requestCardBody(context, request),
+    );
+  }
+
+  Widget _requestCardBody(BuildContext context, RequestModel request) {
     final status = RequestRules.displayStatus(request);
     final statusColor = _statusColor(status);
 
@@ -1498,7 +1668,7 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
                   height: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : Text(isEditing ? 'Save' : 'Submit'),
+              : Text(isEditing ? 'Save' : 'Send'),
         ),
       ],
     );
@@ -1627,5 +1797,30 @@ class _RespondDialogState extends State<RespondDialog> {
         ),
       ],
     );
+  }
+}
+
+// =============================================================================
+// KEEP-ALIVE (keeps each tab's state while swiping between tabs)
+// =============================================================================
+
+class _KeepAlive extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAlive({required this.child});
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
