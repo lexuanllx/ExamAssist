@@ -21,10 +21,19 @@ class RequestDetailsPage extends StatelessWidget {
   final RequestModel request;
   final String role;
 
+  /// Sprint 3: true when shown inside the landscape two-pane layout
+  /// (no app bar, and no page to pop when the request is archived).
+  final bool embedded;
+
+  /// Called after a successful archive when [embedded] is true.
+  final VoidCallback? onClosed;
+
   const RequestDetailsPage({
     super.key,
     required this.request,
     this.role = 'Assistant Invigilator',
+    this.embedded = false,
+    this.onClosed,
   });
 
   @override
@@ -37,22 +46,26 @@ class RequestDetailsPage extends StatelessWidget {
 
         if (req == null) {
           return Scaffold(
-            appBar: AppBar(title: const Text('Request Details')),
+            appBar: embedded
+                ? null
+                : AppBar(title: const Text('Request Details')),
             body: const Center(child: Text('This request no longer exists.')),
           );
         }
 
         return Scaffold(
           backgroundColor: Colors.white,
-          appBar: AppBar(
-            backgroundColor: Colors.white,
-            elevation: 0,
-            foregroundColor: const Color(0xFF172B4D),
-            title: const Text(
-              'Request Details',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-            ),
-          ),
+          appBar: embedded
+              ? null
+              : AppBar(
+                  backgroundColor: Colors.white,
+                  elevation: 0,
+                  foregroundColor: const Color(0xFF172B4D),
+                  title: const Text(
+                    'Request Details',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                ),
           body: SafeArea(child: _body(context, req)),
         );
       },
@@ -544,7 +557,13 @@ class RequestDetailsPage extends StatelessWidget {
 
     final success = await viewModel.archiveRequest(req.id);
 
-    if (success) navigator.pop();
+    if (success) {
+      if (embedded) {
+        onClosed?.call();
+      } else {
+        navigator.pop();
+      }
+    }
 
     messenger.showSnackBar(
       SnackBar(
