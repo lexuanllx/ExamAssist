@@ -10,6 +10,7 @@ import '../../models/request_model.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/profile_viewmodel.dart';
 import '../../viewmodels/request_viewmodel.dart';
+import '../../services/speech_recognition_service.dart';
 import '../profile/profile_view.dart';
 import '../requests/request_details_page.dart';
 import '../requests/staff_assignment_page.dart';
@@ -235,31 +236,23 @@ class _DashboardViewState extends State<DashboardView> {
   Future<void> _scanExamQrCode() async {
     final String? examId = await Navigator.push<String>(
       context,
-      MaterialPageRoute(
-        builder: (context) => const ExamQrScannerPage(),
-      ),
+      MaterialPageRoute(builder: (context) => const ExamQrScannerPage()),
     );
 
     if (!mounted || examId == null) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Scanned Examination ID: $examId'),
-      ),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Scanned Examination ID: $examId')));
   }
 
- // Chief Invigilator View Current Exam Session
+  // Chief Invigilator View Current Exam Session
   Widget _buildChiefExaminationSessions() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('examinations')
-          .snapshots(),
+      stream: FirebaseFirestore.instance.collection('examinations').snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: CircularProgressIndicator(),
-          );
+          return const Center(child: CircularProgressIndicator());
         }
 
         if (snapshot.hasError) {
@@ -282,10 +275,7 @@ class _DashboardViewState extends State<DashboardView> {
           children: [
             const Text(
               'Examination Sessions',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
 
@@ -293,24 +283,25 @@ class _DashboardViewState extends State<DashboardView> {
               final examId = exam.id;
               final data = exam.data();
 
-              final examName = data['examName'] ??
+              final examName =
+                  data['examName'] ??
                   data['name'] ??
                   data['subject'] ??
                   'Examination';
 
               final hall = data['hall'] ?? 'Not provided';
 
-              final date = data['date'] ??
-                  data['examDate'] ??
-                  'Not provided';
+              final date = data['date'] ?? data['examDate'] ?? 'Not provided';
 
-              final time = data['time'] ??
+              final time =
+                  data['time'] ??
                   data['examTime'] ??
                   data['startTime'] ??
                   'Not provided';
 
-              final assignedStaff =
-                  List<String>.from(data['invigilatorIds'] ?? []);
+              final assignedStaff = List<String>.from(
+                data['invigilatorIds'] ?? [],
+              );
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 12),
@@ -368,8 +359,7 @@ class _DashboardViewState extends State<DashboardView> {
                       const Divider(height: 24),
 
                       // Real-time staff attendance.
-                      StreamBuilder<
-                          QuerySnapshot<Map<String, dynamic>>>(
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                         stream: FirebaseFirestore.instance
                             .collection('staffAttendance')
                             .where('examId', isEqualTo: examId)
@@ -394,12 +384,10 @@ class _DashboardViewState extends State<DashboardView> {
 
                           final progress = totalStaff == 0
                               ? 0.0
-                              : (checkedInCount / totalStaff)
-                                  .clamp(0.0, 1.0);
+                              : (checkedInCount / totalStaff).clamp(0.0, 1.0);
 
                           return Column(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 mainAxisAlignment:
@@ -426,41 +414,36 @@ class _DashboardViewState extends State<DashboardView> {
                               LinearProgressIndicator(
                                 value: progress,
                                 minHeight: 8,
-                                borderRadius:
-                                    BorderRadius.circular(8),
+                                borderRadius: BorderRadius.circular(8),
                               ),
 
                               const SizedBox(height: 12),
 
-                              ...?attendanceSnapshot.data?.docs.map(
-                                (attendance) {
-                                  final staffData = attendance.data();
+                              ...?attendanceSnapshot.data?.docs.map((
+                                attendance,
+                              ) {
+                                final staffData = attendance.data();
 
-                                  return ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    dense: true,
-                                    leading: const Icon(
-                                      Icons.check_circle,
+                                return ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  dense: true,
+                                  leading: const Icon(
+                                    Icons.check_circle,
+                                    color: Colors.green,
+                                  ),
+                                  title: Text(
+                                    staffData['staffName'] ?? 'Unknown Staff',
+                                  ),
+                                  subtitle: Text(staffData['role'] ?? 'Staff'),
+                                  trailing: const Text(
+                                    'Checked In',
+                                    style: TextStyle(
                                       color: Colors.green,
+                                      fontSize: 12,
                                     ),
-                                    title: Text(
-                                      staffData['staffName'] ??
-                                          'Unknown Staff',
-                                    ),
-                                    subtitle: Text(
-                                      staffData['role'] ??
-                                          'Staff',
-                                    ),
-                                    trailing: const Text(
-                                      'Checked In',
-                                      style: TextStyle(
-                                        color: Colors.green,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                  ),
+                                );
+                              }),
                             ],
                           );
                         },
@@ -475,7 +458,6 @@ class _DashboardViewState extends State<DashboardView> {
       },
     );
   }
-
 
   // ---------------------------------------------------------------------------
   // Sprint 3: tabs, landscape layout and request gestures
@@ -646,9 +628,7 @@ class _DashboardViewState extends State<DashboardView> {
   void _openExamQrCode() {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => const ExamSelectionPage(),
-      ),
+      MaterialPageRoute(builder: (context) => const ExamSelectionPage()),
     );
   }
 
@@ -967,9 +947,7 @@ class _DashboardViewState extends State<DashboardView> {
         padding: const EdgeInsets.symmetric(vertical: 10),
         decoration: BoxDecoration(
           color: selected ? Colors.blue.shade50 : null,
-          border: const Border(
-            bottom: BorderSide(color: Color(0xFFE0E0E0)),
-          ),
+          border: const Border(bottom: BorderSide(color: Color(0xFFE0E0E0))),
         ),
         child: Column(
           children: [
@@ -1130,7 +1108,6 @@ class _DashboardViewState extends State<DashboardView> {
           ),
           const SizedBox(height: 20),
 
-          
           _buildCurrentExaminationCard(),
 
           // Generate QR Code button (Chief Invigilator only)
@@ -1154,7 +1131,7 @@ class _DashboardViewState extends State<DashboardView> {
           ],
 
           const SizedBox(height: 24),
-          
+
           Text(
             _isChief
                 ? 'Examination Overview'
@@ -1277,7 +1254,6 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-
   Widget _buildCurrentExaminationCard() {
     final currentUser = FirebaseAuth.instance.currentUser;
 
@@ -1303,8 +1279,7 @@ class _DashboardViewState extends State<DashboardView> {
 
         // Only consider successfully checked-in sessions.
         final checkedInRecords = attendanceSnapshot.data!.docs
-            .where((doc) =>
-                doc.data()['status'] == 'Checked In')
+            .where((doc) => doc.data()['status'] == 'Checked In')
             .toList();
 
         // Hide the card if the staff member has not checked in.
@@ -1318,8 +1293,9 @@ class _DashboardViewState extends State<DashboardView> {
           final aTime = a.data()['checkInTime'] as Timestamp?;
           final bTime = b.data()['checkInTime'] as Timestamp?;
 
-          return (bTime?.millisecondsSinceEpoch ?? 0)
-              .compareTo(aTime?.millisecondsSinceEpoch ?? 0);
+          return (bTime?.millisecondsSinceEpoch ?? 0).compareTo(
+            aTime?.millisecondsSinceEpoch ?? 0,
+          );
         });
 
         final attendanceData = checkedInRecords.first.data();
@@ -1330,15 +1306,13 @@ class _DashboardViewState extends State<DashboardView> {
         }
 
         // Retrieve the examination corresponding to the check-in.
-        return FutureBuilder<
-            DocumentSnapshot<Map<String, dynamic>>>(
+        return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
           future: FirebaseFirestore.instance
               .collection('examinations')
               .doc(examId)
               .get(),
           builder: (context, examSnapshot) {
-            if (!examSnapshot.hasData ||
-                !examSnapshot.data!.exists) {
+            if (!examSnapshot.hasData || !examSnapshot.data!.exists) {
               return const SizedBox.shrink();
             }
 
@@ -1350,20 +1324,15 @@ class _DashboardViewState extends State<DashboardView> {
                 examData['subject'] ??
                 'Examination';
 
-            final String hall =
-                examData['hall'] ?? 'Not provided';
+            final String hall = examData['hall'] ?? 'Not provided';
 
-            final String date =
-                _formatExamValue(
-                  examData['date'] ?? examData['examDate'],
-                );
+            final String date = _formatExamValue(
+              examData['date'] ?? examData['examDate'],
+            );
 
-            final String time =
-                _formatExamValue(
-                  examData['time'] ??
-                  examData['examTime'] ??
-                  examData['startTime'],
-                );
+            final String time = _formatExamValue(
+              examData['time'] ?? examData['examTime'] ?? examData['startTime'],
+            );
 
             return Card(
               elevation: 3,
@@ -1393,10 +1362,7 @@ class _DashboardViewState extends State<DashboardView> {
                             ),
                           ),
                         ),
-                        const Icon(
-                          Icons.check_circle,
-                          color: Colors.green,
-                        ),
+                        const Icon(Icons.check_circle, color: Colors.green),
                       ],
                     ),
 
@@ -1412,11 +1378,7 @@ class _DashboardViewState extends State<DashboardView> {
 
                     const SizedBox(height: 14),
 
-                    _currentExamDetail(
-                      Icons.qr_code,
-                      'Examination ID',
-                      examId,
-                    ),
+                    _currentExamDetail(Icons.qr_code, 'Examination ID', examId),
 
                     _currentExamDetail(
                       Icons.location_on,
@@ -1424,17 +1386,9 @@ class _DashboardViewState extends State<DashboardView> {
                       hall,
                     ),
 
-                    _currentExamDetail(
-                      Icons.calendar_today,
-                      'Date',
-                      date,
-                    ),
+                    _currentExamDetail(Icons.calendar_today, 'Date', date),
 
-                    _currentExamDetail(
-                      Icons.access_time,
-                      'Time',
-                      time,
-                    ),
+                    _currentExamDetail(Icons.access_time, 'Time', time),
 
                     const SizedBox(height: 10),
                   ],
@@ -1457,11 +1411,7 @@ class _DashboardViewState extends State<DashboardView> {
     return value.toString();
   }
 
-  Widget _currentExamDetail(
-    IconData icon,
-    String label,
-    String value,
-  ) {
+  Widget _currentExamDetail(IconData icon, String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -1471,17 +1421,12 @@ class _DashboardViewState extends State<DashboardView> {
           const SizedBox(width: 10),
           SizedBox(
             width: 125,
-            child: Text(
-              label,
-              style: const TextStyle(color: Colors.grey),
-            ),
+            child: Text(label, style: const TextStyle(color: Colors.grey)),
           ),
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(
-                fontWeight: FontWeight.w500,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.w500),
             ),
           ),
         ],
@@ -1953,6 +1898,12 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
 
   bool isSubmitting = false;
 
+  // Speech recognition state for the Description field.
+  final SpeechRecognitionService _speechService =
+      SpeechRecognitionService.instance;
+  bool _isListening = false;
+  String _speechBaseText = '';
+
   @override
   void initState() {
     super.initState();
@@ -1974,9 +1925,79 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
 
   @override
   void dispose() {
+    _speechService.stopListening();
     seatController.dispose();
     descriptionController.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleSpeechInput() async {
+    if (isSubmitting) return;
+
+    if (_isListening) {
+      await _speechService.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+
+    _speechBaseText = descriptionController.text.trimRight();
+
+    try {
+      final available = await _speechService.startListening(
+        onResult: (recognizedText, isFinal) {
+          if (!mounted) return;
+
+          final spokenText = recognizedText.trim();
+          if (spokenText.isEmpty) return;
+
+          final separator = _speechBaseText.isEmpty ? '' : ' ';
+          final updatedText = '$_speechBaseText$separator$spokenText';
+
+          descriptionController.value = TextEditingValue(
+            text: updatedText,
+            selection: TextSelection.collapsed(offset: updatedText.length),
+          );
+
+          if (isFinal) {
+            _speechBaseText = updatedText;
+          }
+        },
+        onStatus: (status) {
+          if (!mounted) return;
+          final listening = status == 'listening';
+          setState(() => _isListening = listening);
+        },
+        onError: (message) {
+          if (!mounted) return;
+          setState(() => _isListening = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Speech recognition error: $message')),
+          );
+        },
+      );
+
+      if (!mounted) return;
+
+      if (!available) {
+        setState(() => _isListening = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Speech recognition is unavailable. Check microphone permission and Google speech services on this device.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      setState(() => _isListening = true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to start microphone: $error')),
+      );
+    }
   }
 
   Future<void> _submit() async {
@@ -2112,11 +2133,39 @@ class _RequestFormDialogState extends State<RequestFormDialog> {
               controller: descriptionController,
               enabled: !isSubmitting,
               maxLines: 3,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Description',
-                border: OutlineInputBorder(),
+                hintText: 'Describe the request or tap the microphone to speak',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: _isListening
+                      ? 'Stop voice input'
+                      : 'Start voice input',
+                  onPressed: isSubmitting ? null : _toggleSpeechInput,
+                  icon: Icon(
+                    _isListening ? Icons.stop_circle : Icons.mic,
+                    color: _isListening ? Colors.red : Colors.blue,
+                  ),
+                ),
               ),
             ),
+            if (_isListening) ...[
+              const SizedBox(height: 6),
+              const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.mic, size: 14, color: Colors.red),
+                  SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Listening... Speak clearly. Tap the microphone to stop.',
+                      style: TextStyle(fontSize: 11, color: Colors.red),
+                      softWrap: true,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

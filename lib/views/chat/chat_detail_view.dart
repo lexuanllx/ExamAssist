@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../models/chat_model.dart';
 import '../../models/request_model.dart';
 import '../../viewmodels/chat_viewmodel.dart';
+import '../../services/speech_recognition_service.dart';
 import '../requests/request_details_page.dart';
 import 'group_information_view.dart';
 
@@ -22,6 +23,11 @@ class _ChatDetailViewState extends State<ChatDetailView> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isSending = false;
+
+  final SpeechRecognitionService _speechService =
+      SpeechRecognitionService.instance;
+  bool _isListening = false;
+  String _speechBaseText = '';
 
   String get _currentUserId => FirebaseAuth.instance.currentUser?.uid ?? '';
 
@@ -44,13 +50,95 @@ class _ChatDetailViewState extends State<ChatDetailView> {
     return '$hour:$minute $period';
   }
 
+  Future<void> _toggleVoiceInput() async {
+    if (_isSending) return;
+
+    if (_isListening) {
+      await _speechService.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+
+    _speechBaseText = _messageController.text.trimRight();
+
+    try {
+      final available = await _speechService.startListening(
+        onResult: (recognizedText, isFinal) {
+          if (!mounted) return;
+
+          final spokenText = recognizedText.trim();
+          final combinedText = _speechBaseText.isEmpty
+              ? spokenText
+              : spokenText.isEmpty
+              ? _speechBaseText
+              : '$_speechBaseText $spokenText';
+
+          _messageController.value = TextEditingValue(
+            text: combinedText,
+            selection: TextSelection.collapsed(offset: combinedText.length),
+          );
+
+          if (isFinal) {
+            _speechBaseText = combinedText;
+          }
+        },
+        onStatus: (status) {
+          if (!mounted) return;
+          final listening = status == 'listening';
+          setState(() => _isListening = listening);
+        },
+        onError: (message) {
+          if (!mounted) return;
+          setState(() => _isListening = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Speech recognition error: $message')),
+          );
+        },
+      );
+
+      if (!mounted) return;
+
+      if (!available) {
+        setState(() => _isListening = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Speech recognition is unavailable. Please check microphone permission and speech services.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      setState(() => _isListening = true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _isListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to start microphone: $error')),
+      );
+    }
+  }
+
   Future<void> _sendMessage() async {
+    if (_isSending) return;
+
+    // Capture dependencies before any await so BuildContext is not used
+    // across an asynchronous gap.
+    final messenger = ScaffoldMessenger.of(context);
+    final chatViewModel = context.read<ChatViewModel>();
+
+    if (_isListening) {
+      await _speechService.stopListening();
+      if (mounted) setState(() => _isListening = false);
+    }
+
     final text = _messageController.text.trim();
-    if (text.isEmpty || _isSending) return;
+    if (text.isEmpty) return;
 
     final userId = _currentUserId;
     if (userId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         const SnackBar(
           content: Text('Please log in before sending a message.'),
         ),
@@ -61,7 +149,7 @@ class _ChatDetailViewState extends State<ChatDetailView> {
     setState(() => _isSending = true);
 
     try {
-      await context.read<ChatViewModel>().sendMessage(
+      await chatViewModel.sendMessage(
         chatId: widget.chat.id,
         senderId: userId,
         senderName: _currentUserName,
@@ -70,7 +158,7 @@ class _ChatDetailViewState extends State<ChatDetailView> {
       _messageController.clear();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(content: Text('Failed to send message: $error')),
         );
       }
@@ -120,6 +208,7 @@ class _ChatDetailViewState extends State<ChatDetailView> {
 
   @override
   void dispose() {
+    _speechService.stopListening();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -292,42 +381,76 @@ class _ChatDetailViewState extends State<ChatDetailView> {
             child: Container(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               color: Colors.white,
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _messageController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        hintText: 'Type a message...',
-                        filled: true,
-                        fillColor: const Color(0xFFF1F3F7),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 11,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _messageController,
+                          minLines: 1,
+                          maxLines: 4,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: InputDecoration(
+                            hintText: 'Type a message...',
+                            filled: true,
+                            fillColor: const Color(0xFFF1F3F7),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 11,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(24),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                          onSubmitted: (_) => _sendMessage(),
                         ),
                       ),
-                      onSubmitted: (_) => _sendMessage(),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: _isListening
+                            ? 'Stop voice input'
+                            : 'Start voice input',
+                        onPressed: _isSending ? null : _toggleVoiceInput,
+                        icon: Icon(
+                          _isListening ? Icons.mic : Icons.mic_none_rounded,
+                          color: _isListening ? Colors.red : Colors.blueGrey,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _isSending ? null : _sendMessage,
+                        icon: _isSending
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.send_rounded),
+                        color: Colors.blue,
+                      ),
+                    ],
+                  ),
+                  if (_isListening)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4, left: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.mic, size: 13, color: Colors.red),
+                          SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              'Listening... Speak now. Tap the microphone to stop.',
+                              style: TextStyle(fontSize: 11, color: Colors.red),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: _isSending ? null : _sendMessage,
-                    icon: _isSending
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.send_rounded),
-                    color: Colors.blue,
-                  ),
                 ],
               ),
             ),
