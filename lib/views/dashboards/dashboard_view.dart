@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -15,6 +16,8 @@ import '../requests/staff_assignment_page.dart';
 import '../../utils/request_status.dart';
 import '../chat/chat_list_view.dart';
 import '../requests/request_quick_actions.dart';
+import '../../views/qr/qr_scanner_page.dart';
+import '../qr/exam_selection_page.dart';
 
 const String kExamId = 'exam001';
 
@@ -169,7 +172,17 @@ class _DashboardViewState extends State<DashboardView> {
     return Scaffold(
       appBar: AppBar(
         title: Text(_pageTitle),
+
         actions: [
+          // QR Scanner icon (Assistant Invigilator and Invigilator only)
+          if (_isAssistant || _isInvigilator)
+            IconButton(
+              icon: const Icon(Icons.qr_code_scanner),
+              tooltip: 'Scan Examination QR Code',
+              onPressed: _scanExamQrCode,
+            ),
+
+          // Logout button
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Logout',
@@ -218,6 +231,251 @@ class _DashboardViewState extends State<DashboardView> {
             ),
     );
   }
+
+  Future<void> _scanExamQrCode() async {
+    final String? examId = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ExamQrScannerPage(),
+      ),
+    );
+
+    if (!mounted || examId == null) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Scanned Examination ID: $examId'),
+      ),
+    );
+  }
+
+ // Chief Invigilator View Current Exam Session
+  Widget _buildChiefExaminationSessions() {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('examinations')
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(),
+          );
+        }
+
+        if (snapshot.hasError) {
+          return const Text('Unable to load examination sessions.');
+        }
+
+        final examinations = snapshot.data?.docs ?? [];
+
+        if (examinations.isEmpty) {
+          return const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No examination sessions available.'),
+            ),
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Examination Sessions',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            ...examinations.map((exam) {
+              final examId = exam.id;
+              final data = exam.data();
+
+              final examName = data['examName'] ??
+                  data['name'] ??
+                  data['subject'] ??
+                  'Examination';
+
+              final hall = data['hall'] ?? 'Not provided';
+
+              final date = data['date'] ??
+                  data['examDate'] ??
+                  'Not provided';
+
+              final time = data['time'] ??
+                  data['examTime'] ??
+                  data['startTime'] ??
+                  'Not provided';
+
+              final assignedStaff =
+                  List<String>.from(data['invigilatorIds'] ?? []);
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.assignment,
+                            color: Colors.blue,
+                            size: 28,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              examName.toString(),
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 14),
+
+                      _currentExamDetail(
+                        Icons.qr_code,
+                        'Examination ID',
+                        examId,
+                      ),
+
+                      _currentExamDetail(
+                        Icons.location_on,
+                        'Examination Hall',
+                        hall.toString(),
+                      ),
+
+                      _currentExamDetail(
+                        Icons.calendar_today,
+                        'Date',
+                        date.toString(),
+                      ),
+
+                      _currentExamDetail(
+                        Icons.access_time,
+                        'Time',
+                        time.toString(),
+                      ),
+
+                      const Divider(height: 24),
+
+                      // Real-time staff attendance.
+                      StreamBuilder<
+                          QuerySnapshot<Map<String, dynamic>>>(
+                        stream: FirebaseFirestore.instance
+                            .collection('staffAttendance')
+                            .where('examId', isEqualTo: examId)
+                            .where('status', isEqualTo: 'Checked In')
+                            .snapshots(),
+                        builder: (context, attendanceSnapshot) {
+                          if (attendanceSnapshot.hasError) {
+                            return const Text(
+                              'Unable to load staff attendance.',
+                            );
+                          }
+
+                          if (attendanceSnapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const LinearProgressIndicator();
+                          }
+
+                          final checkedInCount =
+                              attendanceSnapshot.data?.docs.length ?? 0;
+
+                          final totalStaff = assignedStaff.length;
+
+                          final progress = totalStaff == 0
+                              ? 0.0
+                              : (checkedInCount / totalStaff)
+                                  .clamp(0.0, 1.0);
+
+                          return Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'Staff Attendance',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  Text(
+                                    '$checkedInCount / $totalStaff Checked In',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.blue,
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 8),
+
+                              LinearProgressIndicator(
+                                value: progress,
+                                minHeight: 8,
+                                borderRadius:
+                                    BorderRadius.circular(8),
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              ...?attendanceSnapshot.data?.docs.map(
+                                (attendance) {
+                                  final staffData = attendance.data();
+
+                                  return ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    dense: true,
+                                    leading: const Icon(
+                                      Icons.check_circle,
+                                      color: Colors.green,
+                                    ),
+                                    title: Text(
+                                      staffData['staffName'] ??
+                                          'Unknown Staff',
+                                    ),
+                                    subtitle: Text(
+                                      staffData['role'] ??
+                                          'Staff',
+                                    ),
+                                    trailing: const Text(
+                                      'Checked In',
+                                      style: TextStyle(
+                                        color: Colors.green,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
+        );
+      },
+    );
+  }
+
 
   // ---------------------------------------------------------------------------
   // Sprint 3: tabs, landscape layout and request gestures
@@ -382,6 +640,16 @@ class _DashboardViewState extends State<DashboardView> {
     );
 
     return landscape ? _twoPane(list: content) : content;
+  }
+
+  // Open QR Function
+  void _openExamQrCode() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ExamSelectionPage(),
+      ),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -862,10 +1130,31 @@ class _DashboardViewState extends State<DashboardView> {
           ),
           const SizedBox(height: 20),
 
-          _examinationInfoCard(),
+          
+          _buildCurrentExaminationCard(),
+
+          // Generate QR Code button (Chief Invigilator only)
+          if (_isChief) ...[
+            const SizedBox(height: 12),
+            _buildChiefExaminationSessions(),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _openExamQrCode,
+                icon: const Icon(Icons.qr_code_2),
+                label: const Text('Generate Examination QR Code'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  backgroundColor: Colors.blue,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
 
           const SizedBox(height: 24),
-
+          
           Text(
             _isChief
                 ? 'Examination Overview'
@@ -988,45 +1277,221 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Examination Information
-  // ---------------------------------------------------------------------------
 
-  Widget _examinationInfoCard() {
-    return Card(
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Current Examination',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+  Widget _buildCurrentExaminationCard() {
+    final currentUser = FirebaseAuth.instance.currentUser;
+
+    // No logged-in user: hide the card.
+    if (currentUser == null) {
+      return const SizedBox.shrink();
+    }
+
+    // Listen for this staff member's successful check-ins.
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('staffAttendance')
+          .where('staffId', isEqualTo: currentUser.uid)
+          .snapshots(),
+      builder: (context, attendanceSnapshot) {
+        if (attendanceSnapshot.hasError) {
+          return const SizedBox.shrink();
+        }
+
+        if (!attendanceSnapshot.hasData) {
+          return const SizedBox.shrink();
+        }
+
+        // Only consider successfully checked-in sessions.
+        final checkedInRecords = attendanceSnapshot.data!.docs
+            .where((doc) =>
+                doc.data()['status'] == 'Checked In')
+            .toList();
+
+        // Hide the card if the staff member has not checked in.
+        if (checkedInRecords.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        // If staff checked into multiple sessions,
+        // display the most recently checked-in session.
+        checkedInRecords.sort((a, b) {
+          final aTime = a.data()['checkInTime'] as Timestamp?;
+          final bTime = b.data()['checkInTime'] as Timestamp?;
+
+          return (bTime?.millisecondsSinceEpoch ?? 0)
+              .compareTo(aTime?.millisecondsSinceEpoch ?? 0);
+        });
+
+        final attendanceData = checkedInRecords.first.data();
+        final String examId = attendanceData['examId'] ?? '';
+
+        if (examId.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        // Retrieve the examination corresponding to the check-in.
+        return FutureBuilder<
+            DocumentSnapshot<Map<String, dynamic>>>(
+          future: FirebaseFirestore.instance
+              .collection('examinations')
+              .doc(examId)
+              .get(),
+          builder: (context, examSnapshot) {
+            if (!examSnapshot.hasData ||
+                !examSnapshot.data!.exists) {
+              return const SizedBox.shrink();
+            }
+
+            final examData = examSnapshot.data!.data()!;
+
+            final String examName =
+                examData['examName'] ??
+                examData['name'] ??
+                examData['subject'] ??
+                'Examination';
+
+            final String hall =
+                examData['hall'] ?? 'Not provided';
+
+            final String date =
+                _formatExamValue(
+                  examData['date'] ?? examData['examDate'],
+                );
+
+            final String time =
+                _formatExamValue(
+                  examData['time'] ??
+                  examData['examTime'] ??
+                  examData['startTime'],
+                );
+
+            return Card(
+              elevation: 3,
+              margin: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.assignment,
+                          color: Colors.blue,
+                          size: 26,
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'Current Examination',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.check_circle,
+                          color: Colors.green,
+                        ),
+                      ],
+                    ),
+
+                    const Divider(height: 24),
+
+                    Text(
+                      examName,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    _currentExamDetail(
+                      Icons.qr_code,
+                      'Examination ID',
+                      examId,
+                    ),
+
+                    _currentExamDetail(
+                      Icons.location_on,
+                      'Examination Hall',
+                      hall,
+                    ),
+
+                    _currentExamDetail(
+                      Icons.calendar_today,
+                      'Date',
+                      date,
+                    ),
+
+                    _currentExamDetail(
+                      Icons.access_time,
+                      'Time',
+                      time,
+                    ),
+
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  String _formatExamValue(dynamic value) {
+    if (value == null) return 'Not provided';
+
+    if (value is Timestamp) {
+      return value.toDate().toLocal().toString().split('.')[0];
+    }
+
+    return value.toString();
+  }
+
+  Widget _currentExamDetail(
+    IconData icon,
+    String label,
+    String value,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 19, color: Colors.grey),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 125,
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.grey),
             ),
-            const SizedBox(height: 16),
-            _examInfoRow(
-              Icons.location_on_outlined,
-              'Examination Hall',
-              'N28, Level 2, Hall A',
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontWeight: FontWeight.w500,
+              ),
             ),
-            _examInfoRow(
-              Icons.calendar_today_outlined,
-              'Date',
-              '18 November 2026',
-            ),
-            _examInfoRow(Icons.access_time, 'Time', '9:00 AM - 12:00 PM'),
-            _examInfoRow(
-              Icons.book_outlined,
-              'Subject',
-              'Data Structures and Algorithms',
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // Examination Information
+  // ---------------------------------------------------------------------------
 
   Widget _examInfoRow(IconData icon, String label, String value) {
     return Padding(

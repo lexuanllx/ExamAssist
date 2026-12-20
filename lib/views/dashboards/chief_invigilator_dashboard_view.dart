@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../viewmodels/auth_viewmodel.dart';
 import '../../viewmodels/profile_viewmodel.dart';
 import '../profile/profile_view.dart';
+import '../../views/qr/qr_code_page.dart';
 
 class ChiefInvigilatorDashboardView extends StatefulWidget {
   const ChiefInvigilatorDashboardView({super.key});
@@ -107,6 +108,19 @@ class _ChiefInvigilatorDashboardViewState
 
   Future<void> _logout() async {
     await context.read<AuthViewModel>().logout();
+  }
+
+  void _openExamQrCode() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const ExamQrCodePage(
+          examId: 'exam001',
+          examName: 'Data Structures and Algorithms',
+          hall: 'N28 Level 2 Hall A',
+        ),
+      ),
+    );
   }
 
   Widget _welcomeSection() {
@@ -476,6 +490,22 @@ class _ChiefInvigilatorDashboardViewState
           const SizedBox(height: 16),
 
           _examinationCard(),
+
+          const SizedBox(height: 12),
+
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _openExamQrCode,
+              icon: const Icon(Icons.qr_code_2),
+              label: const Text('Generate Examination QR Code'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                backgroundColor: Colors.blue,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ),
 
           const SizedBox(height: 20),
 
