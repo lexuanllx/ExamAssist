@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -21,6 +20,9 @@ import '../../views/qr/qr_scanner_page.dart';
 import '../qr/exam_selection_page.dart';
 
 const String kExamId = 'exam001';
+
+// Sprint 3: part of the screen (from the bottom) where swiping changes tab.
+const double kTabSwipeZone = 0.5;
 
 const List<String> kCategories = [
   'Question Clarification',
@@ -53,6 +55,9 @@ class _DashboardViewState extends State<DashboardView> {
 
   // Request shown in the details pane (landscape only).
   RequestModel? _selectedRequest;
+
+  // Distance dragged sideways in the tab swipe zone.
+  double _tabDrag = 0;
 
   final List<String> statusFilters = [
     'All',
@@ -145,29 +150,47 @@ class _DashboardViewState extends State<DashboardView> {
         MediaQuery.of(context).orientation == Orientation.landscape;
 
     // Sprint 3: swipe left or right to move between the four tabs.
-    // Mouse dragging is allowed too, so it can be tested in Chrome.
-    final pages = ScrollConfiguration(
-      behavior: ScrollConfiguration.of(context).copyWith(
-        dragDevices: {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.trackpad,
-        },
-      ),
-      child: PageView(
-        controller: _pageController,
-        onPageChanged: (index) {
-          if (index != selectedIndex) {
-            setState(() => selectedIndex = index);
-          }
-        },
-        children: [
-          _KeepAlive(child: _buildHomeTab(landscape)),
-          _KeepAlive(child: _buildRequestsTab(landscape)),
-          _KeepAlive(child: _buildChatTab()),
-          _KeepAlive(child: _buildProfileTab()),
-        ],
-      ),
+    // The pages themselves do not scroll sideways, so swiping a request row
+    // never changes the tab. Tabs change only by swiping in the bottom half
+    // of the screen (the transparent zone below).
+    final pages = LayoutBuilder(
+      builder: (context, constraints) {
+        return Stack(
+          children: [
+            PageView(
+              controller: _pageController,
+              physics: const NeverScrollableScrollPhysics(),
+              onPageChanged: (index) {
+                if (index != selectedIndex) {
+                  setState(() => selectedIndex = index);
+                }
+              },
+              children: [
+                _KeepAlive(child: _buildHomeTab(landscape)),
+                _KeepAlive(child: _buildRequestsTab(landscape)),
+                _KeepAlive(child: _buildChatTab()),
+                _KeepAlive(child: _buildProfileTab()),
+              ],
+            ),
+
+            // Tab swipe zone: bottom half only. Taps and vertical scrolling
+            // still reach the page underneath.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: constraints.maxHeight * kTabSwipeZone,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (_) => _tabDrag = 0,
+                onHorizontalDragUpdate: (details) =>
+                    _tabDrag += details.delta.dx,
+                onHorizontalDragEnd: _onTabSwipeEnd,
+              ),
+            ),
+          ],
+        );
+      },
     );
 
     return Scaffold(
@@ -462,6 +485,24 @@ class _DashboardViewState extends State<DashboardView> {
   // ---------------------------------------------------------------------------
   // Sprint 3: tabs, landscape layout and request gestures
   // ---------------------------------------------------------------------------
+
+  // Finger lifted in the tab swipe zone: swipe left = next tab,
+  // swipe right = previous tab.
+  void _onTabSwipeEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final farEnough = _tabDrag.abs() > 60 || velocity.abs() > 400;
+    final goingNext = _tabDrag != 0 ? _tabDrag < 0 : velocity < 0;
+
+    _tabDrag = 0;
+
+    if (!farEnough) return;
+
+    final target = goingNext ? selectedIndex + 1 : selectedIndex - 1;
+
+    if (target < 0 || target > 3) return;
+
+    _goToTab(target);
+  }
 
   // Footer bar / rail tap: move the PageView to that tab.
   void _goToTab(int index) {
