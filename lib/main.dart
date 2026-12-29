@@ -5,13 +5,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 
 import 'firebase_options.dart';
-import 'viewmodels/auth_viewmodel.dart';
-import 'views/auth/login_view.dart';
-import 'views/dashboards/dashboard_view.dart';
-import 'views/dashboards/invigilator_dashboard_view.dart';
-import 'views/dashboards/chief_invigilator_dashboard_view.dart';
-import 'viewmodels/request_viewmodel.dart';
-import 'viewmodels/chat_viewmodel.dart';
+import 'authentication/auth_viewmodel.dart';
+import 'authentication/login_view.dart';
+import 'dashboard/dashboard_view.dart';
+import 'dashboard/invigilator_dashboard_view.dart';
+import 'dashboard/chief_invigilator_dashboard_view.dart';
+import 'request/request_viewmodel.dart';
+import 'chat/chat_viewmodel.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
